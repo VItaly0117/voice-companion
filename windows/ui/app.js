@@ -264,7 +264,7 @@ function explanation({ say, formulas: tex, symbols, bullets, use }) {
     ...(say ? [el('p', { className: 'say' }, inline(say))] : []),
     ...formulas(tex, symbols),
     ...points(bullets),
-    ...(use.length ? [section('Практичний зміст і деталі', ...points(use))] : []),
+    ...(use.length ? [section('Фізичний зміст і деталі', ...points(use))] : []),
   ];
 }
 
@@ -298,7 +298,6 @@ function showCurrent(fresh = false) {
   const entry = current();
   if (document.activeElement !== questionInput) questionInput.value = entry?.question ?? '';
   updateAskButton();
-  $('answer').classList.remove('fresh');
   renderAnswer();
   if (fresh) {
     void $('answer').offsetWidth; // перезапускает анимацию появления
@@ -322,6 +321,9 @@ function renderEmpty() {
 }
 
 function renderAnswer() {
+  // Каждый токен модели создаёт карточки заново: с этим классом анимация появления
+  // начиналась бы с нуля на каждом токене, и формулы мигали бы до конца ответа
+  $('answer').classList.remove('fresh');
   const entry = current();
   if (!entry) {
     renderEmpty();
@@ -446,12 +448,20 @@ function applySettings(next) {
     new Option('Автоматично', 'auto'),
     ...settings.stt_languages.map((code) => new Option(LANGUAGES[code] ?? code, code)),
   );
-  for (const name of ['vad_pause', 'stt_language', 'answer_on', 'llm_mode', 'llm_provider']) {
+  showBackend(settings.stt_backend, settings.stt_label);
+  for (const name of ['vad_pause', 'stt_backend', 'stt_language', 'answer_on', 'llm_mode', 'llm_provider']) {
     field(name).value = settings[name];
   }
   field('audio_device').value = settings.audio_device;
   showPause(settings.vad_pause);
   showPinned(settings.on_top);
+}
+
+// В режиме «Авто» видно, что выбрано для этого компьютера. Облако включают только в .env
+function showBackend(backend, label) {
+  const select = field('stt_backend');
+  select.options[0].textContent = backend === 'auto' && label ? `Авто: ${label}` : 'Авто';
+  if (![...select.options].some(({ value }) => value === backend)) select.append(new Option(label || backend, backend));
 }
 
 function showPause(value) {

@@ -15,7 +15,7 @@ from companion.intent import is_followup, is_question
 from companion.llm_client import LlmError, build_prompt, build_system, create_llm
 from companion.models import replace_links
 from companion.retriever import Chunk, Retriever, SearchResult
-from companion.stt import create_stt, load_vocab
+from companion.stt import load_stt, load_vocab
 from companion.vad import PhraseEvent, Segmenter
 
 log = logging.getLogger(__name__)
@@ -44,8 +44,10 @@ class Assistant:
         self._prev_context: dict[int, list[tuple[str, str]]] = {}
         self._next_id = 1
         self._stt = None
+        self._stt_backend = settings.stt_backend  # что просили при последней загрузке
         self._retriever: Retriever | None = None
         self._ready = False
+        self._listen_after_load = True
         self._listening = False
         self._speaking = False
         self._ptt = False
@@ -69,6 +71,8 @@ class Assistant:
         """Грузит то, чего ещё нет. Кнопка в окне зовёт это же после неудачи."""
         self._ready, self._error = False, ""
         self._emit_state()
+        listen = self._listen_after_load
+        self._stt_backend = self.settings.stt_backend
         jobs = {}
         if self._retriever is None:
             jobs["База знань"] = (self._search_pool, self._load_retriever)
@@ -86,9 +90,23 @@ class Assistant:
         self._error = "\n".join(errors)
         self._ready = True
         self._emit({"type": "examples", "examples": self._examples()})
-        if self._stt is not None:
+        self._emit({"type": "settings", "settings": self._settings_view()})
+        if self._stt_backend != self.settings.stt_backend:
+            # Пока модель грузилась, в настройках выбрали другую
+            await self._switch_stt()
+            return
+        if self._stt is not None and listen:
             await self.listen(True)
         self._emit_state()
+
+    async def _switch_stt(self) -> None:
+        """Выгружает модель распознавания и грузит выбранную в настройках."""
+        self._ready = False
+        if self._stt is not None:
+            await self.push_to_talk(False)
+            await self.listen(False)
+            self._stt = None
+        await self.load_models()
 
     def retry_load(self) -> None:
         # В фоне: иначе окно не могло бы ничего прислать, пока модель качается
@@ -107,12 +125,10 @@ class Assistant:
         self._retriever = Retriever(self.settings)
 
     def _load_stt(self) -> None:
-        stt = create_stt(self.settings)
         try:
-            stt.warmup(self._on_download)
+            self._stt = load_stt(self.settings, self._on_download)
         finally:
             self._progress = None
-        self._stt = stt
 
     def _on_download(self, done: int, total: int) -> None:
         """Вызывается из потоков загрузки на каждый кусок, а в окне меняются только проценты."""
@@ -156,7 +172,12 @@ class Assistant:
         return [card.title for card in self._retriever.cards[:4]] if self._retriever else []
 
     def _settings_view(self) -> dict:
-        return {**self.settings.runtime(), "stt_languages": self.settings.stt_languages}
+        view = {**self.settings.runtime(), "stt_languages": self.settings.stt_languages}
+        view["stt_label"] = self._stt.label if self._stt else ""
+        if self._stt and not self._stt.uses_language:
+            # Модель определяет язык сама: в окне остаётся только «Автоматично»
+            view.update(stt_languages=[], stt_language="auto")
+        return view
 
     def _state(self) -> dict:
         if not self._ready:
@@ -273,6 +294,8 @@ class Assistant:
         self._speculative = (event.key, self._spawn(self._transcribe(event, partial=True)))
 
     async def _transcribe(self, event: PhraseEvent, partial: bool) -> tuple[str, int]:
+        if self._stt is None:  # модель как раз меняют на другую
+            return "", 0
         started = time.perf_counter()
         text = await self._loop.run_in_executor(
             self._stt_pool, self._stt.transcribe, event.audio, self.settings.stt_language
@@ -486,6 +509,10 @@ class Assistant:
             self._segmenter.reset()
             self._speaking = False
             await self._sync_capture(restart=True)
+        if "stt_backend" in changed and self._ready:
+            self._ready = False
+            self._listen_after_load = self._listening or self._stt is None
+            self._spawn(self._switch_stt())
         self._emit({"type": "settings", "settings": self._settings_view()})
         self._emit_state()
 

@@ -1,6 +1,6 @@
 [project]
 name = "voice-knowledge-companion"
-version = "0.1.0"
+version = "0.2.0"
 description = "Локальный голосовой RAG-ассистент: речь → вопрос → справка с формулами"
 requires-python = ">=3.12,<3.14"
 dependencies = [
@@ -10,6 +10,8 @@ dependencies = [
     "faster-whisper>=1.2.1",
     "huggingface-hub>=1.0",
     "numpy>=2.0",
+    "onnx-asr>=0.13",
+    "onnxruntime-directml>=1.24; sys_platform == 'win32'",
     "openai>=3.76",
     "pydantic-settings>=2.6",
     "pywebview>=6.2; sys_platform == 'win32'",
@@ -41,6 +43,8 @@ packages = ["companion"]
 
 [tool.uv]
 python-preference = "managed"
+# onnxruntime-directml кладёт файлы в ту же папку, что и обычный onnxruntime: нужен только один
+override-dependencies = ["onnxruntime>=1.20; sys_platform != 'win32'"]
 
 [tool.ruff]
 line-length = 100
