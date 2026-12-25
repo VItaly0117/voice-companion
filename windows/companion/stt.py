@@ -7,11 +7,13 @@ import os
 import sys
 import wave
 from abc import ABC, abstractmethod
+from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
 
-from companion.config import STATE_DIR, Settings
+from companion.config import Settings
+from companion.models import whisper_path
 from companion.vad import SAMPLE_RATE
 
 log = logging.getLogger(__name__)
@@ -60,8 +62,8 @@ class SpeechToText(ABC):
         self.vocab = vocab
         self.prompt = vocab_prompt(vocab)
 
-    def warmup(self) -> None:  # noqa: B027 — облачным бэкендам греть нечего
-        """Грузит веса заранее, чтобы первая фраза не ждала."""
+    def warmup(self, on_progress: Callable[[int, int], None]) -> None:  # noqa: B027
+        """Скачивает и грузит веса заранее, чтобы первая фраза не ждала. Облаку греть нечего."""
 
     def transcribe(self, audio: np.ndarray, language: str = "auto") -> str:
         text = self._transcribe(audio, None if language == "auto" else language).strip()
@@ -109,7 +111,8 @@ def _cuda_ready() -> bool:
 class FasterWhisper(SpeechToText):
     _net = None
 
-    def warmup(self) -> None:
+    def warmup(self, on_progress: Callable[[int, int], None]) -> None:
+        self._path = whisper_path(self.model, on_progress)
         if _cuda_ready():
             try:
                 self._load("cuda")
@@ -123,20 +126,17 @@ class FasterWhisper(SpeechToText):
         from faster_whisper import WhisperModel
 
         self._net = WhisperModel(
-            self.model,
+            self._path,
             device=device,
             compute_type="int8",
             # По умолчанию CTranslate2 берёт не больше 4 потоков, даже если ядер вдвое больше
             cpu_threads=max(4, (os.cpu_count() or 4) // 2),
-            download_root=str(STATE_DIR / "models"),
         )
         # Нехватка памяти и библиотек видна только на первом проходе, а не при загрузке
         self._run(np.zeros(SAMPLE_RATE, dtype=np.float32), self.languages[0])
         log.info("Whisper %s: %s", self.model, device)
 
     def _transcribe(self, audio, language):
-        if self._net is None:
-            self.warmup()
         return self._run(audio, language)
 
     def _run(self, audio, language):

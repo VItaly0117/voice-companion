@@ -8,12 +8,14 @@ dependencies = [
     "fastapi>=0.115",
     "fastembed>=0.10",
     "faster-whisper>=1.2.1",
+    "huggingface-hub>=1.0",
     "numpy>=2.0",
     "openai>=3.76",
     "pydantic-settings>=2.6",
     "pywebview>=6.2; sys_platform == 'win32'",
     "sounddevice>=0.5.6",
     "soxr>=1.0",
+    "tqdm>=4.66",
     "uvicorn[standard]>=0.32",
 ]
 

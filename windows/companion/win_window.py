@@ -20,7 +20,16 @@ class WindowApi:
         self._window = None
 
     def set_on_top(self, on: bool) -> bool:
-        self._window.on_top = bool(on)
+        from System import Action
+
+        form = self._window.native
+
+        def apply() -> None:
+            form.TopMost = bool(on)
+
+        # Страница зовёт этот метод из фонового потока. Свойство window.on_top меняет TopMost прямо
+        # отсюда, не отпуская GIL, а потоку окна он нужен для обработчиков: программа зависает
+        form.Invoke(Action(apply))
         self._settings.update_runtime({"on_top": bool(on)})
         return bool(on)
 

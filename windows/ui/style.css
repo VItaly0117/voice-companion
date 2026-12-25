@@ -98,6 +98,8 @@ main > * { max-width: 680px; margin-inline: auto; }
 .heard { margin-top: 8px; font-size: 14px; color: var(--secondary); }
 .heard .plain { margin-left: 8px; color: var(--label); }
 .alert { display: flex; gap: 8px; margin-top: 4px; margin-bottom: 14px; font-size: 14px; color: var(--warning); overflow-wrap: anywhere; }
+.alert span { flex: 1; white-space: pre-line; }
+.alert .plain { flex: none; align-self: flex-start; color: var(--label); }
 .alert svg { flex: none; width: 19px; height: 19px; }
 
 .caution { margin-top: 10px; font-size: 14px; color: var(--warning); }

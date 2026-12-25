@@ -3,6 +3,7 @@
 import argparse
 import logging
 import multiprocessing
+import os
 import socket
 import sys
 import threading
@@ -112,9 +113,14 @@ def main() -> None:
             show(url)
     finally:
         server.should_exit = True
-        thread.join()
+        thread.join(timeout=5)
     if not started:
         _fail(f"Сервер не запустился на порту {settings.port}. Другой порт — PORT в .env")
+    # Обычный выход ждёт рабочие потоки: распознавание или загрузка моделей держали бы процесс
+    # без окна, а с ним и порт. Настройки к этому моменту уже на диске
+    logging.shutdown()
+    sys.stdout.flush()
+    os._exit(0)
 
 
 if __name__ == "__main__":

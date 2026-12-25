@@ -107,10 +107,21 @@ function setState(next) {
   $('listen').setAttribute('aria-label', label);
   $('listen').disabled = state.status === 'loading' || state.status === 'offline';
   $('listen').querySelector('use').setAttribute('href', state.listening ? '#i-pause' : '#i-play');
-  $('status-text').textContent = STATUS[state.status];
-  $('error').hidden = !state.error;
-  $('error').replaceChildren(icon('warning'), el('span', { textContent: state.error }));
+  $('status-text').textContent = state.status === 'loading' && state.progress ? download(state.progress) : STATUS[state.status];
+  $('error').hidden = !state.error && !state.retry;
+  $('error').replaceChildren(icon('warning'), el('span', { textContent: state.error || 'Моделі не завантажено' }));
+  if (state.retry) {
+    const retry = el('button', { type: 'button', className: 'plain', textContent: 'Завантажити ще раз' });
+    retry.onclick = () => send({ type: 'load_models' });
+    $('error').append(retry);
+  }
   setBusy(['loading', 'transcribing', 'generating'].includes(state.status));
+}
+
+function download([done, total]) {
+  if (done >= total) return STATUS.loading; // скачалась, теперь грузится в память
+  const size = (total / 1e9).toFixed(1).replace('.', ',');
+  return `Завантажую модель мовлення: ${Math.min(100, Math.floor(done / total * 100))}% з ${size} ГБ`;
 }
 
 $('listen').onclick = () => send({ type: 'listen', on: !state.listening });

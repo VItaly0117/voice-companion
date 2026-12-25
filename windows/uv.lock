@@ -1211,12 +1211,14 @@ dependencies = [
     { name = "fastapi" },
     { name = "fastembed" },
     { name = "faster-whisper" },
+    { name = "huggingface-hub" },
     { name = "numpy" },
     { name = "openai" },
     { name = "pydantic-settings" },
     { name = "pywebview", marker = "sys_platform == 'win32'" },
     { name = "sounddevice" },
     { name = "soxr" },
+    { name = "tqdm" },
     { name = "uvicorn", extra = ["standard"] },
 ]
 
@@ -1238,6 +1240,7 @@ requires-dist = [
     { name = "fastapi", specifier = ">=0.115" },
     { name = "fastembed", specifier = ">=0.10" },
     { name = "faster-whisper", specifier = ">=1.2.1" },
+    { name = "huggingface-hub", specifier = ">=1.0" },
     { name = "numpy", specifier = ">=2.0" },
     { name = "nvidia-cublas-cu12", marker = "sys_platform == 'win32' and extra == 'cuda'", specifier = "==12.9.2.10" },
     { name = "nvidia-cudnn-cu12", marker = "sys_platform == 'win32' and extra == 'cuda'", specifier = ">=9.28,<10" },
@@ -1246,6 +1249,7 @@ requires-dist = [
     { name = "pywebview", marker = "sys_platform == 'win32'", specifier = ">=6.2" },
     { name = "sounddevice", specifier = ">=0.5.6" },
     { name = "soxr", specifier = ">=1.0" },
+    { name = "tqdm", specifier = ">=4.66" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.32" },
 ]
 provides-extras = ["cuda"]

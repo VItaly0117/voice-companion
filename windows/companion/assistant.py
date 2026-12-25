@@ -13,6 +13,7 @@ from companion.audio_capture import AudioCapture, init_audio_thread
 from companion.config import Settings
 from companion.intent import is_followup, is_question
 from companion.llm_client import LlmError, build_prompt, build_system, create_llm
+from companion.models import replace_links
 from companion.retriever import Chunk, Retriever, SearchResult
 from companion.stt import create_stt, load_vocab
 from companion.vad import PhraseEvent, Segmenter
@@ -51,6 +52,7 @@ class Assistant:
         self._transcribing = 0
         self._generating = False
         self._error = ""
+        self._progress: tuple[int, int] | None = None
 
     # --- жизненный цикл ---
 
@@ -60,27 +62,63 @@ class Assistant:
             lambda frame: self._loop.call_soon_threadsafe(self._frames.put_nowait, frame)
         )
         self._spawn(self._consume_audio())
+        await self._loop.run_in_executor(self._stt_pool, self._repair_cache)
+        await self.load_models()
+
+    async def load_models(self) -> None:
+        """Грузит то, чего ещё нет. Кнопка в окне зовёт это же после неудачи."""
+        self._ready, self._error = False, ""
         self._emit_state()
+        jobs = {}
+        if self._retriever is None:
+            jobs["База знань"] = (self._search_pool, self._load_retriever)
+        if self._stt is None:
+            jobs["Розпізнавання"] = (self._stt_pool, self._load_stt)
         results = await asyncio.gather(
-            self._loop.run_in_executor(self._search_pool, Retriever, self.settings),
-            self._loop.run_in_executor(self._stt_pool, self._load_stt),
+            *(self._loop.run_in_executor(pool, load) for pool, load in jobs.values()),
             return_exceptions=True,
         )
-        for name, result in zip(("База знань", "Розпізнавання"), results, strict=True):
+        errors = []
+        for name, result in zip(jobs, results, strict=True):
             if isinstance(result, BaseException):
                 log.error("%s: ошибка запуска", name, exc_info=result)
-                self._error = f"{name}: {result}"
-        self._retriever = results[0] if isinstance(results[0], Retriever) else None
+                errors.append(f"{name}: {result}")
+        self._error = "\n".join(errors)
         self._ready = True
         self._emit({"type": "examples", "examples": self._examples()})
         if self._stt is not None:
             await self.listen(True)
         self._emit_state()
 
+    def retry_load(self) -> None:
+        # В фоне: иначе окно не могло бы ничего прислать, пока модель качается
+        if self._ready:
+            self._ready = False
+            self._spawn(self.load_models())
+
+    @staticmethod
+    def _repair_cache() -> None:
+        try:
+            replace_links()
+        except OSError:
+            log.exception("Не удалось убрать ссылки из кэша моделей")
+
+    def _load_retriever(self) -> None:
+        self._retriever = Retriever(self.settings)
+
     def _load_stt(self) -> None:
         stt = create_stt(self.settings)
-        stt.warmup()
+        try:
+            stt.warmup(self._on_download)
+        finally:
+            self._progress = None
         self._stt = stt
+
+    def _on_download(self, done: int, total: int) -> None:
+        """Вызывается из потоков загрузки на каждый кусок, а в окне меняются только проценты."""
+        before, self._progress = self._progress, (done, total)
+        if total and (not before or before[0] * 100 // total != done * 100 // total):
+            self._loop.call_soon_threadsafe(self._emit_state)
 
     async def close(self) -> None:
         for task in list(self._tasks):
@@ -131,7 +169,13 @@ class Assistant:
             status = "hearing"
         else:
             status = "listening" if self._listening else "paused"
-        return {"status": status, "listening": self._listening, "error": self._error}
+        return {
+            "status": status,
+            "listening": self._listening,
+            "error": self._error,
+            "progress": self._progress,
+            "retry": self._ready and (self._stt is None or self._retriever is None),
+        }
 
     def _emit_state(self) -> None:
         self._emit({"type": "state", "state": self._state()})

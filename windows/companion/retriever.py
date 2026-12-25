@@ -16,6 +16,7 @@ from pathlib import Path
 import numpy as np
 
 from companion.config import STATE_DIR, Settings, load_settings
+from companion.models import MODELS_DIR
 
 log = logging.getLogger(__name__)
 
@@ -173,7 +174,7 @@ class Embedder:
     def __init__(self, model: str):
         from fastembed import TextEmbedding
 
-        self._model = TextEmbedding(model, cache_dir=str(STATE_DIR / "models"))
+        self._model = TextEmbedding(model, cache_dir=str(MODELS_DIR))
         name = hashlib.sha1(model.encode()).hexdigest()[:10]
         self._path = STATE_DIR / f"embeddings-{name}.npz"
         self._cache: dict[str, np.ndarray] = {}

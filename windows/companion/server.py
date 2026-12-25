@@ -58,6 +58,8 @@ def create_app(settings: Settings) -> FastAPI:
                 await assistant.update_settings(changes)
             case {"type": "devices"}:
                 await assistant.devices()
+            case {"type": "load_models"}:
+                assistant.retry_load()
             case {"type": "reload"}:
                 await assistant.reload_knowledge()
             case _:
