@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="uk">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Voice Companion</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="vendor/katex/katex.min.css">
+  <link rel="stylesheet" href="style.css">
+  <script>
+    // До первой отрисовки, иначе мелькнёт веб-тулбар: в окне приложения он системный
+    document.documentElement.classList.toggle('native', new URLSearchParams(location.search).has('native'));
+  </script>
+</head>
+<body>
+  <svg hidden>
+    <symbol id="i-sidebar" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M9.5 5v14M5.7 8.5h1.4M5.7 11h1.4"/></symbol>
+    <symbol id="i-back" viewBox="0 0 24 24"><path d="m14.5 5.5-6.5 6.5 6.5 6.5"/></symbol>
+    <symbol id="i-forward" viewBox="0 0 24 24"><path d="m9.5 5.5 6.5 6.5-6.5 6.5"/></symbol>
+    <symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 7.5h9M18 7.5h2M4 16.5h2M11 16.5h9"/><circle cx="15.5" cy="7.5" r="2.5"/><circle cx="8.5" cy="16.5" r="2.5"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8.5 6v12M15.5 6v12" stroke-width="3.4"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M8.5 6.2v11.6l9.3-5.8z" fill="currentColor"/></symbol>
+    <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3.5" width="6" height="11" rx="3" fill="currentColor"/><path d="M6 11.5a6 6 0 0 0 12 0M12 17.5v3M9 20.5h6"/></symbol>
+    <symbol id="i-warning" viewBox="0 0 24 24"><path d="M12 4.5 3.5 19h17zM12 10v4.2M12 16.6v.1"/></symbol>
+  </svg>
+
+  <nav class="webbar" aria-label="Панель інструментів">
+    <button id="web-history" type="button" aria-label="Історія питань"><svg><use href="#i-sidebar"/></svg></button>
+    <button id="web-back" type="button" aria-label="Попередня відповідь"><svg><use href="#i-back"/></svg></button>
+    <button id="web-forward" type="button" aria-label="Наступна відповідь"><svg><use href="#i-forward"/></svg></button>
+    <button id="web-settings" type="button" aria-label="Налаштування"><svg><use href="#i-settings"/></svg></button>
+  </nav>
+
+  <aside id="sidebar" class="sidebar" aria-labelledby="history-title" inert>
+    <h2 id="history-title">Останні питання</h2>
+    <ol id="history"></ol>
+    <p id="history-empty">Тут з'являться останні десять питань.</p>
+  </aside>
+
+  <main id="scroll">
+    <p id="error" class="alert" role="alert" hidden></p>
+    <form id="question-form">
+      <textarea id="question" rows="1" aria-label="Питання" placeholder="Напиши питання або 1–2 ключові слова (⌘L)…" spellcheck="false"></textarea>
+      <button id="ask" class="primary" type="submit" hidden>Запитати</button>
+    </form>
+    <p id="heard" class="heard" aria-live="polite" hidden></p>
+    <div id="answer"></div>
+  </main>
+
+  <footer class="dock">
+    <button id="listen" type="button" class="round"><svg><use href="#i-pause"/></svg></button>
+    <div class="readout">
+      <canvas id="wave" aria-hidden="true"></canvas>
+      <p><span id="status-text" role="status">Підключаюся</span><span id="latency"></span></p>
+    </div>
+    <button id="ptt" type="button" class="round" aria-label="Говорити, поки натиснуто" title="Утримуй, щоб говорити (Space)"><svg><use href="#i-mic"/></svg></button>
+  </footer>
+
+  <dialog id="settings" aria-labelledby="settings-title">
+    <form method="dialog">
+      <h2 id="settings-title">Налаштування</h2>
+      <h3>Звук</h3>
+      <div class="group">
+        <label><span>Джерело</span><select name="audio_device"></select></label>
+        <label><span>Мова мовлення</span><select name="stt_language"></select></label>
+        <label><span>Пауза в кінці фрази</span><input name="vad_pause" type="range" min="0.4" max="2" step="0.1"><output id="pause-value"></output></label>
+      </div>
+      <p id="system-hint" class="hint" hidden>Щоб слухати звук системи, встанови віртуальний вхід BlackHole. Кроки описано в README.</p>
+      <h3>Відповіді</h3>
+      <div class="group">
+        <label><span>Відповідати</span>
+          <select name="answer_on">
+            <option value="questions">На питання</option>
+            <option value="all">На кожну фразу</option>
+          </select>
+        </label>
+        <label><span>Модель</span>
+          <select name="llm_provider">
+            <option value="anthropic">Anthropic</option>
+            <option value="openai">OpenAI</option>
+            <option value="gemini">Gemini</option>
+            <option value="ollama">Ollama на цьому Mac</option>
+            <option value="none">Без моделі</option>
+          </select>
+        </label>
+        <label><span>Питати модель</span>
+          <select name="llm_mode">
+            <option value="fallback">Якщо немає картки</option>
+            <option value="parallel">Завжди</option>
+          </select>
+        </label>
+      </div>
+      <footer>
+        <button id="reload" type="button">Перечитати базу</button>
+        <span id="reload-result" role="status"></span>
+        <button class="primary" type="submit">Готово</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <script src="vendor/katex/katex.min.js"></script>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

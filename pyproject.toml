@@ -1,0 +1,41 @@
+[project]
+name = "voice-knowledge-companion"
+version = "0.1.0"
+description = "Локальный голосовой RAG-ассистент: речь → вопрос → справка с формулами"
+requires-python = ">=3.12,<3.14"
+dependencies = [
+    "anthropic>=2.25",
+    "fastapi>=0.115",
+    "fastembed>=0.10",
+    "faster-whisper>=1.2.1",
+    "mlx-whisper>=0.4.3; sys_platform == 'darwin' and platform_machine == 'arm64'",
+    "numpy>=2.0",
+    "openai>=3.76",
+    "pydantic-settings>=2.6",
+    "pywebview>=6.2; sys_platform == 'darwin'",
+    "sounddevice>=0.5.6",
+    "soxr>=1.0",
+    "uvicorn[standard]>=0.32",
+]
+
+[project.scripts]
+companion = "companion.__main__:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["companion"]
+
+[tool.uv]
+python-preference = "managed"
+# torch нужен mlx-whisper только для конвертации весов .pt, в рантайме не импортируется
+override-dependencies = ["torch ; sys_platform == 'never'"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "ASYNC"]
