@@ -1,11 +1,10 @@
-"""Локальные модели: скачивание Whisper с прогрессом и починка кэша Hugging Face."""
+"""Локальные модели: скачивание с прогрессом и починка кэша Hugging Face."""
 
 import logging
 import os
 from collections.abc import Callable
 from pathlib import Path
 
-from faster_whisper.utils import _MODELS
 from huggingface_hub import snapshot_download
 from huggingface_hub.errors import LocalEntryNotFoundError
 from tqdm import tqdm
@@ -15,7 +14,6 @@ from companion.config import STATE_DIR
 log = logging.getLogger(__name__)
 
 MODELS_DIR = STATE_DIR / "models"
-_FILES = ["config.json", "preprocessor_config.json", "model.bin", "tokenizer.json", "vocabulary.*"]
 
 
 def replace_links() -> None:
@@ -32,18 +30,23 @@ def replace_links() -> None:
             os.replace(blob, link)
 
 
-def whisper_path(model: str, on_progress: Callable[[int, int], None]) -> str:
-    """Папка с моделью. Если её нет на диске, скачивает и сообщает: скачано байт, всего байт."""
+def model_path(
+    model: str, files: list[str], weights: str, on_progress: Callable[[int, int], None]
+) -> str:
+    """Папка с моделью. Если её нет на диске, скачивает и сообщает: скачано байт, всего байт.
+
+    model — репозиторий Hugging Face или готовая папка, weights — её главный файл.
+    """
     if os.path.isdir(model):
         return model
     options = {
-        "repo_id": _MODELS.get(model, model),
-        "allow_patterns": _FILES,
+        "repo_id": model,
+        "allow_patterns": files,
         "cache_dir": str(MODELS_DIR),
     }
     try:
         path = snapshot_download(**options, local_files_only=True)
-        if (Path(path) / "model.bin").is_file():
+        if (Path(path) / weights).is_file():
             return path
     except LocalEntryNotFoundError:
         pass
@@ -59,7 +62,7 @@ def whisper_path(model: str, on_progress: Callable[[int, int], None]) -> str:
                 self.n += n
                 on_progress(int(self.n), int(self.total or 0))
 
-    log.info("Скачиваю модель %s", options["repo_id"])
+    log.info("Скачиваю модель %s", model)
     try:
         return snapshot_download(**options, tqdm_class=Progress)
     except LocalEntryNotFoundError as error:

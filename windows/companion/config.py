@@ -28,6 +28,7 @@ STATE_FILE = STATE_DIR / "settings.json"
 RUNTIME_FIELDS = (
     "audio_device",
     "vad_pause",
+    "stt_backend",
     "stt_language",
     "answer_on",
     "llm_mode",
@@ -51,7 +52,7 @@ class Settings(BaseSettings):
     groq_api_key: str = ""
     ollama_base_url: str = "http://localhost:11434/v1"
 
-    stt_backend: Literal["faster_whisper", "groq", "openai"] = "faster_whisper"
+    stt_backend: Literal["auto", "faster_whisper", "parakeet", "groq", "openai"] = "auto"
     stt_model: str = ""
     stt_languages: Annotated[list[str], NoDecode] = ["uk", "ru"]
     stt_language: str = "auto"

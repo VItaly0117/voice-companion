@@ -13,7 +13,10 @@ datas = [
     (str(ROOT / "data"), "data"),
     (str(ROOT / ".env.example"), "."),
     *collect_data_files("faster_whisper", includes=["assets/*.onnx"]),
-    *copy_metadata("fastembed"),  # fastembed узнаёт свою версию из метаданных
+    *collect_data_files("onnx_asr"),  # расчёт спектрограммы лежит в .onnx
+    # Эти библиотеки узнают свою версию из метаданных
+    *copy_metadata("fastembed"),
+    *copy_metadata("onnx-asr"),
 ]
 binaries = [
     *collect_dynamic_libs("ctranslate2"),
