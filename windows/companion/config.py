@@ -1,5 +1,6 @@
 """Настройки: .env задаёт дефолты, .local/settings.json хранит то, что переключено в UI."""
 
+import hashlib
 import json
 import os
 import shutil
@@ -23,6 +24,12 @@ else:
 DATA_DIR = Path("data")
 UI_DIR = BUNDLE / "ui"
 STATE_FILE = STATE_DIR / "settings.json"
+
+# Отпечатки баз из установщиков 0.1.0 и 0.2.0: те ещё не записывали base.sha256
+OLD_BASES = {
+    "f301d1a4bbaaee055b897d493d02d784950cbc339397e0819f8ca6eb7cb5be59",
+    "781ee49a9dbe0cd5db32cb4f4f17e065cd27ca729320f73a40faa1dda6193fc3",
+}
 
 # Поля, которые можно менять из интерфейса на лету
 RUNTIME_FIELDS = (
@@ -109,13 +116,45 @@ class Settings(BaseSettings):
         return changed
 
 
+def base_hash(folder: Path) -> str:
+    """Отпечаток базы: меняется от любой правки, но не от вида переносов строк."""
+    digest = hashlib.sha256()
+    for path in sorted(p for p in folder.rglob("*") if p.is_file()):
+        content = path.read_bytes().replace(b"\r\n", b"\n")
+        digest.update(f"{path.relative_to(folder).as_posix()}\0{len(content)}\0".encode())
+        digest.update(content)
+    return digest.hexdigest()
+
+
+def seed_base(bundled: Path, target: Path, stamp: Path) -> None:
+    """Кладёт базу из установщика. Прежнюю заменяет, только если её никто не правил."""
+    if target.exists():
+        current = base_hash(target)
+        shipped = {*OLD_BASES, stamp.read_text().strip() if stamp.exists() else ""}
+        if current not in shipped or current == base_hash(bundled):
+            return
+    # Сначала копия рядом: если программу прервут, половина базы не останется
+    fresh = target.with_name(target.name + ".new")
+    shutil.rmtree(fresh, ignore_errors=True)
+    shutil.copytree(bundled, fresh)
+    if target.exists():
+        shutil.rmtree(target)
+    fresh.rename(target)
+    stamp.write_text(base_hash(target))
+
+
 def seed_user_files() -> None:
-    """Первый запуск установленной программы: кладёт .env и демо-базу туда, где их можно править."""
+    """Готовит .env и базу там, где их можно править: при первом запуске и после обновления."""
     ROOT.mkdir(parents=True, exist_ok=True)
     if not (ROOT / ".env").exists():
         shutil.copyfile(BUNDLE / ".env.example", ROOT / ".env")
-    if not (ROOT / DATA_DIR).exists():
-        shutil.copytree(BUNDLE / DATA_DIR, ROOT / DATA_DIR)
+    try:
+        seed_base(BUNDLE / DATA_DIR, ROOT / DATA_DIR, ROOT / "base.sha256")
+    except OSError as error:
+        # Файл базы открыт в другой программе: лучше запуститься со старой, чем не запуститься
+        if not (ROOT / DATA_DIR).exists():
+            raise
+        print(f"База не обновлена: {error}")
 
 
 def load_settings() -> Settings:
