@@ -285,7 +285,6 @@ function showCurrent(fresh = false) {
   const entry = current();
   if (document.activeElement !== questionInput) questionInput.value = entry?.question ?? '';
   updateAskButton();
-  $('answer').classList.remove('fresh');
   renderAnswer();
   if (fresh) {
     void $('answer').offsetWidth; // перезапускает анимацию появления
@@ -309,6 +308,9 @@ function renderEmpty() {
 }
 
 function renderAnswer() {
+  // Каждый токен модели создаёт карточки заново: с этим классом анимация появления
+  // начиналась бы с нуля на каждом токене, и формулы мигали бы до конца ответа
+  $('answer').classList.remove('fresh');
   const entry = current();
   if (!entry) {
     renderEmpty();
