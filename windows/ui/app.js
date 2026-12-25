@@ -349,6 +349,18 @@ function renderAnswer() {
   }
   if (body.length) nodes.push(...(entry.card ? [section('Доповнення моделі', ...body)] : body));
 
+  const askModel = (textContent, className) => {
+    const button = el('button', { type: 'button', className, textContent });
+    button.onclick = () => send({ type: 'expand', id: entry.id });
+    return el('div', { className: 'more' }, button);
+  };
+  const hasModel = settings.llm_provider !== 'none';
+  const unknown = !entry.card && !entry.grounded && !entry.text && !entry.pending && !entry.notice;
+  if (unknown) {
+    nodes.push(el('p', { className: 'say' }, 'У базі цього немає.'));
+    if (hasModel) nodes.push(askModel('Спитати модель', 'primary'));
+  }
+
   if (entry.notes.length) {
     nodes.push(section('Із конспекту', ...entry.notes.map((note) => el(
       'div',
@@ -363,17 +375,13 @@ function renderAnswer() {
     const key = title.toLowerCase();
     return !seen.has(key) && seen.add(key);
   });
-  if (related.length) nodes.push(section('Пов\'язані теми', questionRows(related.slice(0, 5))));
+  if (related.length) {
+    nodes.push(section(unknown ? 'Найближче в базі' : 'Пов\'язані теми', questionRows(related.slice(0, 5))));
+  }
 
-  if (!entry.pending && settings.llm_provider !== 'none' && (entry.card || entry.notes.length || entry.notice)) {
+  if (!entry.pending && hasModel && (entry.card || entry.notes.length || entry.notice)) {
     const again = entry.text || entry.notice;
-    const more = el('button', {
-      type: 'button',
-      className: 'plain',
-      textContent: again ? 'Запитати модель ще раз' : 'Доповнити відповіддю моделі',
-    });
-    more.onclick = () => send({ type: 'expand', id: entry.id });
-    nodes.push(el('div', { className: 'more' }, more));
+    nodes.push(askModel(again ? 'Запитати модель ще раз' : 'Доповнити відповіддю моделі', 'plain'));
   }
   $('answer').replaceChildren(...nodes);
   fitFormulas();

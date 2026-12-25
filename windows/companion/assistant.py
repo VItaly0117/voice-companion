@@ -371,11 +371,11 @@ class Assistant:
 
     @staticmethod
     def _prefer_context(found: SearchResult, ctx: SearchResult, followup: bool) -> bool:
-        if not found.confident and (
-            ctx.confidence > found.confidence or (ctx.grounded and not found.grounded)
-        ):
-            return True
-        return followup and ctx.confidence >= found.confidence
+        if followup and not found.confident:
+            return ctx.confidence > found.confidence or (ctx.grounded and not found.grounded)
+        if followup and found.confidence < 0.75:
+            return ctx.confidence > found.confidence + 0.08
+        return not found.confident and found.confidence < 0.45 and ctx.confident
 
     def _recent_qa(self) -> list[tuple[str, str]]:
         pairs: list[tuple[str, str]] = []
@@ -396,19 +396,21 @@ class Assistant:
             self._search_pool, self._retriever.search, question
         )
         followup = is_followup(question)
-        if self._history and (followup or not found.confident):
-            ctx_query = self._contextual_query(question)
-            ctx = await self._loop.run_in_executor(
-                self._search_pool, self._retriever.search, ctx_query
-            )
-            if self._prefer_context(found, ctx, followup):
-                found = ctx
-        self._error = ""
         prev_card = (
             self._history[0]["card"]["title"]
             if self._history and self._history[0].get("card")
             else None
         )
+        if self._history and (followup or not found.confident):
+            ctx_query = self._contextual_query(question)
+            ctx = await self._loop.run_in_executor(
+                self._search_pool, self._retriever.search, ctx_query
+            )
+            # К запросу приклеено название прошлой карточки, и посторонний вопрос находит её же
+            echo = not followup and ctx.card and ctx.card.title == prev_card
+            if not echo and self._prefer_context(found, ctx, followup):
+                found = ctx
+        self._error = ""
         same_card_followup = bool(
             followup and found.confident and found.card and found.card.title == prev_card
         )
@@ -447,9 +449,10 @@ class Assistant:
             and self.settings.llm_mode == "fallback"
             and found.grounded
         )
-        needs_llm = (
-            (not found.confident and not skip_slow_local)
-            or self.settings.llm_mode == "parallel"
+        # Вопрос вне базы модель натягивает на физику («два плюс два» — сложение векторов),
+        # поэтому сама она не запускается: страница предложит кнопку
+        needs_llm = self.settings.llm_mode == "parallel" or (
+            not found.confident and found.grounded and not skip_slow_local
         )
         if found.confident or not needs_llm:
             entry["timing"]["total"] = _ms_since(started)
