@@ -159,6 +159,7 @@ main > * { max-width: 680px; margin-inline: auto; }
   position: fixed; z-index: 2; left: 50%; bottom: 14px; translate: -50%; width: min(440px, calc(100% - 28px)); height: 60px;
   display: flex; align-items: center; gap: 12px; padding: 0 9px; border-radius: 30px;
 }
+.dock { cursor: default; user-select: none; -webkit-user-select: none; }
 .round { flex: none; width: 42px; height: 42px; border-radius: 50%; display: grid; place-items: center; transition: scale .25s var(--spring), background-color .15s; }
 .round svg { width: 22px; height: 22px; }
 #listen:hover { background: var(--fill-hover); }

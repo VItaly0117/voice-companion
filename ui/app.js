@@ -474,6 +474,45 @@ $('settings').addEventListener('change', ({ target }) => {
 
 window.companion = { step, toggleHistory: () => toggleHistory(), openSettings };
 
+// Окно двигается за любое пустое место и за нижнюю панель; текст остаётся выделяемым
+const CONTROLS = 'button, a, input, select, textarea, label, output';
+let dragFrom = null;
+
+function overText(x, y) {
+  const node = document.caretRangeFromPoint(x, y)?.startContainer;
+  if (node?.nodeType !== Node.TEXT_NODE) return false;
+  const range = document.createRange();
+  range.selectNodeContents(node);
+  return [...range.getClientRects()].some((box) =>
+    x >= box.left - 4 && x <= box.right + 4 && y >= box.top - 2 && y <= box.bottom + 2);
+}
+
+function onScrollbar(target, x) {
+  const box = target.closest('main, .sidebar, dialog');
+  return box && box.scrollHeight > box.clientHeight && x > box.getBoundingClientRect().right - 12;
+}
+
+addEventListener('mousedown', (event) => {
+  const { target, clientX: x, clientY: y } = event;
+  dragFrom = null;
+  if (event.button || !native()?.drag || target.closest(CONTROLS) || onScrollbar(target, x)) return;
+  if (!target.closest('.dock') && overText(x, y)) return;
+  // Иначе вместе с окном потянется выделение. Снятие фокуса возвращаем вручную
+  event.preventDefault();
+  document.activeElement?.blur();
+  getSelection().removeAllRanges();
+  dragFrom = { x, y };
+});
+addEventListener('mousemove', ({ buttons, clientX, clientY }) => {
+  if (!dragFrom) return;
+  if (!(buttons & 1)) dragFrom = null;
+  else if (Math.hypot(clientX - dragFrom.x, clientY - dragFrom.y) > 3) {
+    native().drag(dragFrom.x, dragFrom.y);
+    dragFrom = null;
+  }
+});
+addEventListener('mouseup', () => { dragFrom = null; });
+
 async function syncNative() {
   document.documentElement.style.setProperty('--accent', await native().accent());
   setBusy(false);

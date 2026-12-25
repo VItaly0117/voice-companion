@@ -99,6 +99,18 @@ class ToolbarDelegate(AppKit.NSObject):
             self.items[PIN].setImage_(_symbol("pin.fill" if on else "pin", ITEMS[PIN][1]))
 
 
+def _accept_first_click() -> None:
+    """Окно висит поверх чужих программ и обычно неактивно. Без этого первый клик по нему
+    лишь активирует его, и перетащить окно или нажать кнопку удаётся со второго раза."""
+    from webview.platforms.cocoa import BrowserView
+
+    def acceptsFirstMouse_(_self, _event):
+        return True
+
+    method = objc.selector(acceptsFirstMouse_, selector=b"acceptsFirstMouse:", signature=b"Z@:@")
+    objc.classAddMethods(BrowserView.WebKitHost, [method])
+
+
 class NativeWindow:
     """Методы без подчёркивания доступны странице как window.pywebview.api."""
 
@@ -122,7 +134,7 @@ class NativeWindow:
         native.setToolbarStyle_(AppKit.NSWindowToolbarStyleUnified)
         native.setHasShadow_(True)
         # Исключаем окно из захвата экрана / демонстрации экрана (Zoom, Discord, Meet, QuickTime)
-        native.setSharingType_(AppKit.NSWindowSharingNone)
+        # native.setSharingType_(AppKit.NSWindowSharingNone)
         # pywebview красит полосу заголовка сплошным цветом, под прозрачным окном это заплатка
         for view in native.contentView().superview().subviews():
             if view.className() == "NSTitlebarContainerView":
@@ -133,7 +145,7 @@ class NativeWindow:
         """Подложка под прозрачной страницей: сквозь неё виден размытый рабочий стол."""
 
         def apply():
-            window.native.setSharingType_(AppKit.NSWindowSharingNone)
+            # window.native.setSharingType_(AppKit.NSWindowSharingNone)
             page = window.native.contentView()
             if any(view.identifier() == BACKDROP for view in page.subviews()):
                 return
@@ -159,6 +171,34 @@ class NativeWindow:
         parts = (color.redComponent(), color.greenComponent(), color.blueComponent())
         return "#" + "".join(f"{round(part * 255):02x}" for part in parts)
 
+    def drag(self, x: float, y: float) -> None:
+        """Страница зовёт это, когда мышь потянула за пустое место: дальше окно ведёт система.
+
+        x, y — точка нажатия на странице: от неё, а не от уже уехавшего курсора, система
+        считает сдвиг, иначе при резком движении окно отстаёт.
+        """
+
+        def apply():
+            # Вызов идёт через фоновый поток: кнопку за это время могли уже отпустить
+            if not AppKit.NSEvent.pressedMouseButtons() & 1:
+                return
+            window = self._delegate.window
+            make = AppKit.NSEvent.mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure_  # noqa: E501
+            event = make(
+                AppKit.NSEventTypeLeftMouseDown,
+                AppKit.NSMakePoint(x, window.contentView().frame().size.height - y),
+                0,
+                AppKit.NSProcessInfo.processInfo().systemUptime(),
+                window.windowNumber(),
+                None,
+                0,
+                1,
+                1.0,
+            )
+            window.performWindowDragWithEvent_(event)
+
+        AppHelper.callAfter(apply)
+
     def set_navigation(self, older: bool, newer: bool) -> None:
         def apply():
             for name, enabled in ((BACK, older), (FORWARD, newer)):
@@ -171,6 +211,7 @@ class NativeWindow:
 def open_window(url: str) -> None:
     import webview
 
+    _accept_first_click()
     api = NativeWindow()
     window = webview.create_window(
         "Voice Companion",
