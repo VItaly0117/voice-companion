@@ -1,0 +1,188 @@
+"""Потоковый ответ LLM. Anthropic — родной SDK, остальные говорят на протоколе OpenAI."""
+
+import re
+from abc import ABC, abstractmethod
+from collections.abc import AsyncIterator
+
+import anthropic
+import openai
+
+from companion.config import Settings
+from companion.retriever import Chunk
+
+DEFAULT_MODELS = {
+    "anthropic": "claude-haiku-5-5",
+    "openai": "gpt-6-luna",
+    "gemini": "gemini-3.5-flash-lite",
+    "ollama": "gemma3:4b",
+}
+GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
+
+# Контракт с ui/render.js. Живёт в коде, чтобы замена system_prompt.txt не ломала интерфейс
+OUTPUT_FORMAT = """
+Поверни відповідь строго в такому форматі, без тексту до і після нього. Маркери не перекладай:
+
+[[SAY]]
+Чітке означення та суть простою й точною мовою.
+[[FORMULAS]]
+$$формула в LaTeX$$
+[[SYMBOLS]]
+- $символ$ — точна назва величини, одиниця вимірювання (СІ)
+[[USE]]
+- практичний зміст, межі застосовності або окремий випадок
+[[NEXT]]
+- назва пов'язаної теми
+
+SAY — 2–3 точні, змістовні речення без формул і без побутових аналогій: лише те, що є в
+конспекті або в чому ти точно впевнений. FORMULAS — 1–2 головні формули, кожна у своїй парі $$
+на окремому рядку; якщо формули не потрібні, залиш FORMULAS і SYMBOLS порожніми. SYMBOLS —
+кожна величина з формул окремим пунктом. USE — 2 пункти до 14 слів кожен. NEXT — 2–3 теми.
+""".strip()
+
+
+class LlmError(Exception):
+    """Ошибка с текстом, который можно показать пользователю."""
+
+
+def language_order(question: str) -> str:
+    """Маленькие модели сбиваются на язык конспекта. Приказ на нужном языке действует лучше."""
+    text = question.lower()
+    # Русский узнаём по буквам и служебным словам, всё остальное считаем украинским
+    if not re.search(r"[іїєґ]", text) and re.search(
+        r"[ыэъё]|\b(что|как|какой|какая|какое|какие|зачем|почему|чему|равна|равен|где|когда|найти)\b",
+        text,
+    ):
+        return "Отвечай на русском языке, даже если конспект на украинском."
+    if not re.search(r"[а-яіїєґ]", text):
+        return "Answer in English."
+    return "Відповідай українською мовою."
+
+
+def build_system(role: str, question: str) -> str:
+    return f"{language_order(question)}\n\n{role.strip()}\n\n{OUTPUT_FORMAT}"
+
+
+def _format_history(history: list[tuple[str, str]] | None) -> str:
+    if not history:
+        return ""
+    items = []
+    for q, a in history:
+        short_a = re.sub(r"\s+", " ", a).strip()[:260]
+        items.append(f"П: {q}\nВ: {short_a}" if short_a else f"П: {q}")
+    return "<previous>\n" + "\n---\n".join(items) + "\n</previous>\n\n"
+
+
+def build_prompt(
+    question: str,
+    chunks: list[Chunk],
+    history: list[tuple[str, str]] | None = None,
+) -> str:
+    context = "\n\n".join(f"### {c.heading}\n{c.text}" for c in chunks) or "(нічого не знайдено)"
+    prev = _format_history(history)
+    return (
+        f"{prev}<notes>\n{context}\n</notes>\n\n<question>\n{question}\n</question>\n\n"
+        "Формат: [[SAY]], [[FORMULAS]], [[SYMBOLS]], [[USE]], [[NEXT]]. " + language_order(question)
+    )
+
+
+class LlmClient(ABC):
+    def __init__(self, settings: Settings):
+        self.provider = settings.llm_provider
+        self.model = settings.llm_model or DEFAULT_MODELS[self.provider]
+        self._max_tokens = settings.llm_max_tokens
+        self._effort = settings.llm_reasoning_effort
+
+    @abstractmethod
+    def stream(self, system: str, prompt: str) -> AsyncIterator[str]: ...
+
+
+class AnthropicClient(LlmClient):
+    def __init__(self, settings: Settings):
+        super().__init__(settings)
+        # Без аргументов: SDK сам найдёт ANTHROPIC_API_KEY или вход через `ant auth login`
+        self._client = anthropic.AsyncAnthropic(timeout=30, max_retries=1)
+
+    async def stream(self, system, prompt):
+        try:
+            async with self._client.messages.stream(
+                model=self.model,
+                max_tokens=self._max_tokens,
+                system=system,
+                messages=[{"role": "user", "content": prompt}],
+                output_config={"effort": self._effort or "low"},
+            ) as stream:
+                async for text in stream.text_stream:
+                    yield text
+                message = await stream.get_final_message()
+            if message.stop_reason == "refusal":
+                raise LlmError("Модель відмовилася відповідати на це питання")
+        except anthropic.AuthenticationError as error:
+            raise LlmError("Anthropic не прийняв ключ: перевір ANTHROPIC_API_KEY") from error
+        except anthropic.RateLimitError as error:
+            raise LlmError("Anthropic: перевищено ліміт запитів") from error
+        except anthropic.APIStatusError as error:
+            raise LlmError(f"Anthropic {error.status_code}: {error.message}") from error
+        except anthropic.APIConnectionError as error:
+            raise LlmError("Немає зв'язку з Anthropic") from error
+        except (anthropic.AnthropicError, TypeError) as error:
+            # Так SDK сообщает, что не нашёл вообще никаких учётных данных
+            raise LlmError("Немає доступу до Anthropic: додай ANTHROPIC_API_KEY у .env") from error
+
+
+class OpenAiCompatibleClient(LlmClient):
+    def __init__(self, settings: Settings):
+        super().__init__(settings)
+        key, url = {
+            "openai": (settings.openai_api_key, None),
+            "gemini": (settings.gemini_api_key, GEMINI_URL),
+            "ollama": ("ollama", settings.ollama_base_url),
+        }[self.provider]
+        if not key:
+            raise LlmError(f"Додай {self.provider.upper()}_API_KEY у .env")
+        # Ollama при первом запросе ещё грузит веса в память
+        timeout = 120 if self.provider == "ollama" else 30
+        self._client = openai.AsyncOpenAI(api_key=key, base_url=url, timeout=timeout, max_retries=1)
+
+    async def stream(self, system, prompt):
+        options = {}
+        effort = self._effort or ("none" if self.provider == "openai" else "")
+        if effort:
+            options["reasoning_effort"] = effort
+        limit = "max_completion_tokens" if self.provider == "openai" else "max_tokens"
+        options[limit] = self._max_tokens
+        if self.provider == "ollama":
+            options["temperature"] = 0.2  # на обычной температуре gemma3:4b ломает формат
+        try:
+            stream = await self._client.chat.completions.create(
+                model=self.model,
+                messages=[
+                    {"role": "system", "content": system},
+                    {"role": "user", "content": prompt},
+                ],
+                stream=True,
+                **options,
+            )
+            async with stream:
+                async for event in stream:
+                    if event.choices and event.choices[0].delta.content:
+                        yield event.choices[0].delta.content
+        except openai.AuthenticationError as error:
+            raise LlmError(f"{self.provider}: ключ не прийнято") from error
+        except openai.NotFoundError as error:
+            hint = f". Виконай ollama pull {self.model}" if self.provider == "ollama" else ""
+            raise LlmError(f"Модель {self.model} не знайдено{hint}") from error
+        except openai.RateLimitError as error:
+            raise LlmError(f"{self.provider}: перевищено ліміт запитів") from error
+        except openai.APIStatusError as error:
+            raise LlmError(f"{self.provider} {error.status_code}: {error.message}") from error
+        except openai.APIConnectionError as error:
+            hint = ". Запусти ollama serve" if self.provider == "ollama" else ""
+            raise LlmError(f"Немає зв'язку з {self.provider}{hint}") from error
+
+
+def create_llm(settings: Settings) -> LlmClient | None:
+    if settings.llm_provider == "none":
+        return None
+    if settings.llm_provider == "anthropic":
+        return AnthropicClient(settings)
+    return OpenAiCompatibleClient(settings)

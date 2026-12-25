@@ -1,0 +1,8 @@
+.venv/
+.env
+.local/
+__pycache__/
+.ruff_cache/
+build/
+dist/
+.DS_Store
