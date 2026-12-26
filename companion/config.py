@@ -19,6 +19,7 @@ APPLE_SILICON = sys.platform == "darwin" and platform.machine() == "arm64"
 # Поля, которые можно менять из интерфейса на лету
 RUNTIME_FIELDS = (
     "audio_device",
+    "mic_boost",
     "vad_pause",
     "stt_language",
     "answer_on",
@@ -50,6 +51,7 @@ class Settings(BaseSettings):
     stt_language: str = "auto"
 
     audio_device: str = ""
+    mic_boost: bool = True
     vad_pause: float = Field(0.8, ge=0.4, le=3.0)
     vad_threshold: float = Field(0.5, gt=0, lt=1)
     answer_on: Literal["questions", "all"] = "questions"
@@ -58,10 +60,11 @@ class Settings(BaseSettings):
     topics_path: Path = Path("data/topics.json")
     knowledge_path: Path = Path("data/knowledge_core.md")
     system_prompt_path: Path = Path("data/system_prompt.txt")
+    local_prompt_path: Path = Path("data/system_prompt_local.txt")
     vocab_path: Path = Path("data/vocab.txt")
 
     embed_model: str = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
-    card_threshold: float = Field(0.62, gt=0, le=1)
+    card_threshold: float = Field(0.66, gt=0, le=1)
     port: int = 8790
 
     @field_validator("stt_languages", mode="before")
@@ -74,7 +77,12 @@ class Settings(BaseSettings):
         return value
 
     @field_validator(
-        "cards_path", "topics_path", "knowledge_path", "system_prompt_path", "vocab_path"
+        "cards_path",
+        "topics_path",
+        "knowledge_path",
+        "system_prompt_path",
+        "local_prompt_path",
+        "vocab_path",
     )
     @classmethod
     def _resolve(cls, value: Path) -> Path:

@@ -18,10 +18,19 @@ const KATEX_MACROS = {
   '\\pd': '\\frac{\\partial #1}{\\partial #2}',
 };
 
+// Пока модель пишет, ответ пересобирается много раз: готовые формулы копируем, а не считаем заново
+const rendered = new Map();
+
 function math(tex, displayMode) {
-  const node = el('span');
-  katex.render(tex, node, { displayMode, throwOnError: false, trust: false, macros: KATEX_MACROS });
-  return node;
+  const key = `${displayMode}${tex}`;
+  let node = rendered.get(key);
+  if (!node) {
+    node = el('span');
+    katex.render(tex, node, { displayMode, throwOnError: false, trust: false, macros: KATEX_MACROS });
+    if (rendered.size >= 600) rendered.delete(rendered.keys().next().value);
+    rendered.set(key, node);
+  }
+  return node.cloneNode(true);
 }
 
 export function formula(tex) {
@@ -71,8 +80,12 @@ export function parseAnswer(text, complete) {
     if (complete || !open) return list;
     return [...list.slice(0, -1), list.at(-1).replace(/\$[^$]*$/, '')].filter(Boolean);
   };
-  const formulas = [...parts.FORMULAS.matchAll(/\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\]/g)]
-    .map((m) => (m[1] ?? m[2]).trim());
+  let found = [...parts.FORMULAS.matchAll(/\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\]/g)];
+  // Локальные модели часто берут формулу в одинарные доллары: иначе она молча пропадала
+  if (!found.length) found = [...parts.FORMULAS.matchAll(/\$([^$\n]+?)\$/g)];
+  // Одинокий символ — не формула: локальная модель так перечисляет обозначения
+  const formulas = found.map((m) => (m[1] ?? m[2]).trim())
+    .filter((tex) => !/^\\?[A-Za-z]+(_\{?\w+\}?)?$/.test(tex));
   // Маленькие модели перечисляют темы одной строкой через запятую
   const topics = lines(parts.NEXT);
   const next = topics.length === 1 ? topics[0].split(/[,;]\s+/) : topics;

@@ -12,8 +12,14 @@ import numpy as np
 from companion.audio_capture import AudioCapture
 from companion.config import Settings
 from companion.intent import is_followup, is_question
-from companion.llm_client import LlmError, build_prompt, build_system, create_llm
-from companion.retriever import Chunk, Retriever, SearchResult
+from companion.llm_client import (
+    LlmError,
+    build_prompt,
+    build_system,
+    create_llm,
+    stop_local_server,
+)
+from companion.retriever import Card, Chunk, Retriever, SearchResult
 from companion.stt import create_stt, load_vocab
 from companion.vad import PhraseEvent, Segmenter
 
@@ -22,6 +28,7 @@ log = logging.getLogger(__name__)
 HISTORY_SIZE = 10
 TOPIC_WORDS = 12  # до 12 слов проверяем совпадение с базой, даже если нет вопросительного слова
 LEVEL_EVERY = 2  # кадров; ~16 столбиков волны в секунду
+SILENT_STREAM = 3.0  # с без единого кадра: устройство отвалилось, хотя поток числится живым
 
 
 class Assistant:
@@ -40,6 +47,7 @@ class Assistant:
         self._answer_task: asyncio.Task | None = None
         self._history: deque[dict] = deque(maxlen=HISTORY_SIZE)
         self._chunks: dict[int, list[Chunk]] = {}
+        self._cards: dict[int, list[Card]] = {}
         self._prev_context: dict[int, list[tuple[str, str]]] = {}
         self._next_id = 1
         self._stt = None
@@ -59,23 +67,33 @@ class Assistant:
         self._capture = AudioCapture(
             lambda frame: self._loop.call_soon_threadsafe(self._frames.put_nowait, frame)
         )
+        self._capture.boost = self.settings.mic_boost
         self._spawn(self._consume_audio())
         self._emit_state()
-        results = await asyncio.gather(
-            self._loop.run_in_executor(self._search_pool, Retriever, self.settings),
-            self._loop.run_in_executor(self._stt_pool, self._load_stt),
-            return_exceptions=True,
-        )
-        for name, result in zip(("База знань", "Розпізнавання"), results, strict=True):
-            if isinstance(result, BaseException):
-                log.error("%s: ошибка запуска", name, exc_info=result)
-                self._error = f"{name}: {result}"
-        self._retriever = results[0] if isinstance(results[0], Retriever) else None
+        # Поиск готов за секунду, распознавание — за несколько: писать вопросы можно сразу
+        await asyncio.gather(self._start_search(), self._start_speech())
         self._ready = True
-        self._emit({"type": "examples", "examples": self._examples()})
         if self._stt is not None:
             await self.listen(True)
         self._emit_state()
+
+    async def _start_search(self) -> None:
+        try:
+            self._retriever = await self._loop.run_in_executor(
+                self._search_pool, Retriever, self.settings
+            )
+        except Exception as error:
+            log.exception("База знань: ошибка запуска")
+            self._error = f"База знань: {error}"
+        self._emit({"type": "examples", "examples": self._examples()})
+        self._emit_state()
+
+    async def _start_speech(self) -> None:
+        try:
+            await self._loop.run_in_executor(self._stt_pool, self._load_stt)
+        except Exception as error:
+            log.exception("Розпізнавання: ошибка запуска")
+            self._error = f"Розпізнавання: {error}"
 
     def _load_stt(self) -> None:
         stt = create_stt(self.settings)
@@ -87,6 +105,7 @@ class Assistant:
             task.cancel()
         await asyncio.gather(*self._tasks, return_exceptions=True)
         await self._audio(self._capture.stop)
+        stop_local_server()
         for pool in (self._stt_pool, self._search_pool, self._audio_pool):
             pool.shutdown(wait=False, cancel_futures=True)
 
@@ -152,7 +171,9 @@ class Assistant:
             if needed and (restart or not self._capture.active):
                 try:
                     await self._audio(self._capture.start, self.settings.audio_device)
-                    self._error = ""
+                    # Только свою ошибку: сообщение о сломанной базе не должно пропадать
+                    if self._error.startswith("Звук:"):
+                        self._error = ""
                 except Exception as error:
                     log.exception("Не удалось открыть устройство ввода")
                     self._listening = False
@@ -192,7 +213,15 @@ class Assistant:
     async def _consume_audio(self) -> None:
         count, peak = 0, 0.0
         while True:
-            frame = await self._frames.get()
+            try:
+                frame = await asyncio.wait_for(self._frames.get(), SILENT_STREAM)
+            except TimeoutError:
+                # Выдернули наушники, подключили AirPods, Mac проснулся: открываем вход заново
+                if self._listening or self._ptt:
+                    log.warning("Звук не поступает, переоткрываю устройство ввода")
+                    await self._sync_capture(restart=True)
+                    self._emit_state()
+                continue
             if not (self._listening or self._ptt):
                 continue
             peak = max(peak, float(np.sqrt(np.mean(frame**2))))
@@ -370,9 +399,11 @@ class Assistant:
         if len(self._history) == HISTORY_SIZE:
             dropped = self._history[-1]["id"]
             self._chunks.pop(dropped, None)
+            self._cards.pop(dropped, None)
             self._prev_context.pop(dropped, None)
         self._history.appendleft(entry)
         self._chunks[entry["id"]] = found.chunks
+        self._cards[entry["id"]] = found.neighbors
         self._prev_context[entry["id"]] = prev_context
 
         # Локальная Ollama (gemma3:4b) медленная и путается в физике: если конспект уже найден,
@@ -400,15 +431,20 @@ class Assistant:
         self._generating = True
         self._emit_state()
         chunks = self._chunks[entry["id"]]
-        prompt_chunks = chunks[:1] if self.settings.llm_provider == "ollama" else chunks[:2]
+        local = self.settings.llm_provider == "ollama"
+        prompt_chunks = chunks[:1] if local else chunks[:2]
         history = self._prev_context.get(entry["id"])
         try:
             client = create_llm(self.settings)
             if client is None:
                 raise LlmError("Модель вимкнено")
-            role = self.settings.system_prompt_path.read_text(encoding="utf-8")
-            system = build_system(role, entry["question"])
-            prompt = build_prompt(entry["question"], prompt_chunks, history)
+            path = self.settings.local_prompt_path
+            if not (local and path.exists()):
+                path = self.settings.system_prompt_path
+            role = path.read_text(encoding="utf-8")
+            system = build_system(role, entry["question"], compact=local)
+            cards = self._cards.get(entry["id"], [])
+            prompt = build_prompt(entry["question"], prompt_chunks, history, cards, local)
             async for token in client.stream(system, prompt):
                 if not entry["text"]:
                     first = _ms_since(started)
@@ -439,6 +475,8 @@ class Assistant:
 
     async def update_settings(self, changes: dict) -> None:
         changed = self.settings.update_runtime(changes)
+        if "mic_boost" in changed:
+            self._capture.boost = self.settings.mic_boost
         if "vad_pause" in changed:
             self._segmenter.pause = self.settings.vad_pause
         if "audio_device" in changed:

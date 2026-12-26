@@ -62,6 +62,12 @@
       <h3>Звук</h3>
       <div class="group">
         <label><span>Джерело</span><select name="audio_device"></select></label>
+        <label><span>Тихий голос</span>
+          <select name="mic_boost">
+            <option value="true">Підсилювати</option>
+            <option value="false">Не чіпати</option>
+          </select>
+        </label>
         <label><span>Мова мовлення</span><select name="stt_language"></select></label>
         <label><span>Пауза в кінці фрази</span><input name="vad_pause" type="range" min="0.4" max="2" step="0.1"><output id="pause-value"></output></label>
       </div>
