@@ -9,10 +9,18 @@ from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 
+from companion import ollama
 from companion.audio_capture import AudioCapture, init_audio_thread
 from companion.config import Settings
 from companion.intent import is_followup, is_question
-from companion.llm_client import LlmError, build_prompt, build_system, create_llm
+from companion.llm_client import (
+    DEFAULT_MODELS,
+    OLLAMA_PREVIOUS_MODEL,
+    LlmError,
+    build_prompt,
+    build_system,
+    create_llm,
+)
 from companion.models import replace_links
 from companion.retriever import Card, Chunk, Retriever, SearchResult
 from companion.setup_check import SetupCheck, gigabytes
@@ -114,6 +122,7 @@ class Assistant:
     async def _switch_stt(self) -> None:
         """Выгружает модель распознавания и грузит выбранную в настройках."""
         self._ready = False
+        self._setup.speech_loaded.clear()
         if self._stt is not None:
             await self.push_to_talk(False)
             await self.listen(False)
@@ -135,6 +144,9 @@ class Assistant:
         else:
             self._setup.set("stt", "ok", self._stt.label)
         self._setup.speech_loaded.set()
+        # Модель ответов выгружали ради распознавания: возвращаем
+        if self.settings.llm_provider == "ollama":
+            self._setup.check_llm()
 
     async def _check_mic(self) -> None:
         try:
@@ -194,7 +206,12 @@ class Assistant:
     def _load_retriever(self) -> None:
         self._retriever = Retriever(self.settings)
 
+    def _free_video_memory(self) -> None:
+        model = self.settings.llm_model or DEFAULT_MODELS["ollama"]
+        ollama.unload(self.settings.ollama_base_url, [model, OLLAMA_PREVIOUS_MODEL])
+
     def _load_stt(self) -> None:
+        self._free_video_memory()
         try:
             self._stt = load_stt(self.settings, self._on_download)
         finally:
@@ -214,6 +231,8 @@ class Assistant:
             task.cancel()
         await asyncio.gather(*self._tasks, return_exceptions=True)
         await self._audio(self._capture.stop)
+        # Иначе модель ещё 10 минут занимает видеокарту после выхода
+        await asyncio.to_thread(self._free_video_memory)
         for pool in (self._stt_pool, self._search_pool, self._audio_pool):
             pool.shutdown(wait=False, cancel_futures=True)
 

@@ -87,6 +87,36 @@ def pull(base_url: str, model: str, on_progress: Callable[[int, int], None]) -> 
         raise RuntimeError("завантаження перервано")
 
 
+def unload(base_url: str, models: list[str]) -> None:
+    """Освобождает видеопамять от наших моделей.
+
+    Если qwen3 уже лежит в карте на 4 ГБ, Whisper туда не помещается: фраза считается 30 с.
+    Так бывает при повторном запуске, пока Ollama ещё держит модель после прошлого.
+    """
+    if not is_local(base_url):
+        return
+
+    def loaded() -> list[str]:
+        reply = httpx.get(_api(base_url, "/api/ps"), timeout=2, trust_env=False)
+        names = [item["name"] for item in reply.json().get("models", [])]
+        return [model for model in models if has_model(names, model)]
+
+    try:
+        for model in loaded():
+            httpx.post(
+                _api(base_url, "/api/generate"),
+                json={"model": model, "keep_alive": 0},
+                timeout=10,
+                trust_env=False,
+            )
+        for _ in range(25):
+            if not loaded():
+                break
+            time.sleep(0.2)
+    except (httpx.HTTPError, ValueError, KeyError):
+        pass  # Ollama не запущена: видеопамять и так свободна
+
+
 def load_model(base_url: str, model: str) -> None:
     """Кладёт модель в память: первый ответ не ждёт этого."""
     reply = httpx.post(
