@@ -1,6 +1,6 @@
 [project]
 name = "voice-knowledge-companion"
-version = "0.2.0"
+version = "0.2.1"
 description = "Локальный голосовой RAG-ассистент: речь → вопрос → справка с формулами"
 requires-python = ">=3.12,<3.14"
 dependencies = [
