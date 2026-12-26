@@ -14,7 +14,7 @@ from companion.config import Settings
 from companion.intent import is_followup, is_question
 from companion.llm_client import LlmError, build_prompt, build_system, create_llm
 from companion.models import replace_links
-from companion.retriever import Chunk, Retriever, SearchResult
+from companion.retriever import Card, Chunk, Retriever, SearchResult
 from companion.setup_check import SetupCheck, gigabytes
 from companion.stt import load_stt, load_vocab
 from companion.vad import PhraseEvent, Segmenter
@@ -43,6 +43,7 @@ class Assistant:
         self._answer_task: asyncio.Task | None = None
         self._history: deque[dict] = deque(maxlen=HISTORY_SIZE)
         self._chunks: dict[int, list[Chunk]] = {}
+        self._cards: dict[int, list[Card]] = {}
         self._prev_context: dict[int, list[tuple[str, str]]] = {}
         self._next_id = 1
         self._stt = None
@@ -67,6 +68,7 @@ class Assistant:
         self._capture = AudioCapture(
             lambda frame: self._loop.call_soon_threadsafe(self._frames.put_nowait, frame)
         )
+        self._capture.boost = self.settings.mic_boost
         self._spawn(self._consume_audio())
         self._setup.check_llm()
         self._spawn(self._check_mic())
@@ -533,9 +535,11 @@ class Assistant:
         if len(self._history) == HISTORY_SIZE:
             dropped = self._history[-1]["id"]
             self._chunks.pop(dropped, None)
+            self._cards.pop(dropped, None)
             self._prev_context.pop(dropped, None)
         self._history.appendleft(entry)
         self._chunks[entry["id"]] = found.chunks
+        self._cards[entry["id"]] = found.neighbors
         self._prev_context[entry["id"]] = prev_context
 
         # Локальная Ollama (gemma3:4b) медленная и путается в физике: если конспект уже найден,
@@ -563,15 +567,20 @@ class Assistant:
         self._generating = True
         self._emit_state()
         chunks = self._chunks[entry["id"]]
-        prompt_chunks = chunks[:1] if self.settings.llm_provider == "ollama" else chunks[:2]
+        local = self.settings.llm_provider == "ollama"
+        prompt_chunks = chunks[:1] if local else chunks[:2]
         history = self._prev_context.get(entry["id"])
         try:
             client = create_llm(self.settings, self._setup.fallback_model)
             if client is None:
                 raise LlmError("Модель вимкнено")
-            role = self.settings.system_prompt_path.read_text(encoding="utf-8")
-            system = build_system(role, entry["question"])
-            prompt = build_prompt(entry["question"], prompt_chunks, history)
+            path = self.settings.local_prompt_path
+            if not (local and path.exists()):
+                path = self.settings.system_prompt_path
+            role = path.read_text(encoding="utf-8")
+            system = build_system(role, entry["question"], compact=local)
+            cards = self._cards.get(entry["id"], [])
+            prompt = build_prompt(entry["question"], prompt_chunks, history, cards, local)
             async for token in client.stream(system, prompt):
                 if not entry["text"]:
                     first = _ms_since(started)
@@ -604,6 +613,8 @@ class Assistant:
 
     async def update_settings(self, changes: dict) -> None:
         changed = self.settings.update_runtime(changes)
+        if "mic_boost" in changed:
+            self._capture.boost = self.settings.mic_boost
         if "vad_pause" in changed:
             self._segmenter.pause = self.settings.vad_pause
         if "audio_device" in changed:

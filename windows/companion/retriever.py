@@ -9,6 +9,7 @@ import logging
 import math
 import re
 import time
+import zipfile
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -37,6 +38,9 @@ STOPWORDS = frozenset(
 _MATH = re.compile(r"\$\$(.+?)\$\$|\\\[(.+?)\\\]", re.DOTALL)
 _INLINE_MATH = re.compile(r"\$[^$]*\$|\\\([^)]*\\\)")
 HEADING_MARGIN = 0.1
+# Замер на 160 перефразировках: у карточек смысл важнее слов, а слова считаются только по вопросу
+# и ключевым фразам. Совпадения в тексте ответа тянули чужие карточки
+CARD_MEANING = 0.6
 # Замер на базе электродинамики: оффтоп даёт 0.16–0.25, длинные перефразы по конспекту — от 0.50
 GROUNDED = 0.45
 # Другие названия темы: ищем по ним, но ни модели, ни в окне не показываем
@@ -179,8 +183,11 @@ class Embedder:
         self._path = STATE_DIR / f"embeddings-{name}.npz"
         self._cache: dict[str, np.ndarray] = {}
         if self._path.exists():
-            with np.load(self._path) as data:
-                self._cache = dict(zip(data["keys"].tolist(), data["vectors"], strict=True))
+            try:
+                with np.load(self._path) as data:
+                    self._cache = dict(zip(data["keys"].tolist(), data["vectors"], strict=True))
+            except (OSError, ValueError, KeyError, EOFError, zipfile.BadZipFile):
+                log.warning("Кэш %s повреждён, пересчитаю", self._path.name)
 
     def query(self, text: str) -> np.ndarray:
         return self._encode([text])[0]
@@ -195,7 +202,10 @@ class Embedder:
         self._cache = {key: self._cache[key] for key in keys}
         if missing:
             self._path.parent.mkdir(exist_ok=True)
-            np.savez(self._path, keys=list(self._cache), vectors=list(self._cache.values()))
+            # Через временный файл: программу могут закрыть на середине записи
+            temporary = self._path.with_suffix(".tmp.npz")
+            np.savez(temporary, keys=list(self._cache), vectors=list(self._cache.values()))
+            temporary.replace(self._path)
         return np.stack([self._cache[key] for key in keys])
 
     def _encode(self, texts: list[str]) -> np.ndarray:
@@ -212,6 +222,7 @@ class SearchResult:
     chunks: list[Chunk]
     grounded: bool  # есть ли в конспекте ответ; иначе модель отвечает по памяти
     elapsed_ms: int
+    neighbors: list[Card] = field(default_factory=list)  # ближайшие карточки: справка для модели
 
 
 def _card_body(card: Card) -> str:
@@ -228,11 +239,15 @@ def _passages(chunk: Chunk, size: int = 350) -> list[str]:
 
 
 def _confidence(
-    index: Bm25, vectors: list[np.ndarray], tokens: list[str], query: np.ndarray
+    index: Bm25,
+    vectors: list[np.ndarray],
+    tokens: list[str],
+    query: np.ndarray,
+    meaning: float = 0.5,
 ) -> np.ndarray:
-    """Смысл и слова поровну: одни эмбеддинги путают «теорему Гаусса» с «теоремой Пифагора»."""
+    """Смысл вместе со словами: одни эмбеддинги путают «теорему Гаусса» с «теоремой Пифагора»."""
     similarity = np.array([(v @ query).max() for v in vectors])
-    return 0.5 * similarity + 0.5 * index.coverage(tokens)
+    return meaning * similarity + (1 - meaning) * index.coverage(tokens)
 
 
 class Retriever:
@@ -272,12 +287,7 @@ class Retriever:
         self._chunk_vectors = _group(vectors, owners, "chunk", len(chunks))
         self._heading_vectors = _group(vectors, owners, "heading", len(chunks))
         self._heading_index = Bm25([tokenize(" ".join([c.title, *c.aliases])) for c in chunks])
-        self._card_index = Bm25(
-            [
-                tokenize(f"{c.title} {c.title} {' '.join(c.keywords)} {_card_body(c)}")
-                for c in cards
-            ]
-        )
+        self._card_index = Bm25([tokenize(f"{c.title} {' '.join(c.keywords)}") for c in cards])
         self._chunk_index = Bm25(
             [tokenize(f"{c.heading} {c.heading} {' '.join(c.aliases)} {c.text}") for c in chunks]
         )
@@ -290,8 +300,11 @@ class Retriever:
         vector = self._embedder.query(question)
 
         card, confidence, confident, related = None, 0.0, False, []
+        neighbors: list[Card] = []
         if self.cards:
-            confidences = _confidence(self._card_index, self._card_vectors, tokens, vector)
+            confidences = _confidence(
+                self._card_index, self._card_vectors, tokens, vector, CARD_MEANING
+            )
             order = np.argsort(-confidences)
             best = int(order[0])
             card, confidence = self.cards[best], float(confidences[best])
@@ -302,6 +315,7 @@ class Retriever:
                 headings = _confidence(self._heading_index, self._heading_vectors, tokens, vector)
                 confident = float(headings.max()) <= confidence + HEADING_MARGIN
             related = self._related(best, order, confidences, confident)
+            neighbors = [self.cards[i] for i in order[:3] if confidences[i] > 0.45]
         chunks = [self.chunks[i] for i in self._rank_chunks(tokens, vector)[:top_chunks]]
         grounded = bool(self.chunks) and GROUNDED <= float(
             _confidence(self._chunk_index, self._chunk_vectors, tokens, vector).max()
@@ -314,6 +328,7 @@ class Retriever:
             chunks=chunks,
             grounded=grounded,
             elapsed_ms=round((time.perf_counter() - started) * 1000),
+            neighbors=neighbors,
         )
 
     def _rank_chunks(self, tokens: list[str], vector: np.ndarray) -> list[int]:

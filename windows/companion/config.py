@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import re
 import shutil
 import sys
 from pathlib import Path
@@ -34,6 +35,7 @@ OLD_BASES = {
 # Поля, которые можно менять из интерфейса на лету
 RUNTIME_FIELDS = (
     "audio_device",
+    "mic_boost",
     "vad_pause",
     "stt_backend",
     "stt_language",
@@ -65,6 +67,7 @@ class Settings(BaseSettings):
     stt_language: str = "auto"
 
     audio_device: str = ""
+    mic_boost: bool = True
     vad_pause: float = Field(0.8, ge=0.4, le=3.0)
     vad_threshold: float = Field(0.5, gt=0, lt=1)
     answer_on: Literal["questions", "all"] = "questions"
@@ -73,10 +76,11 @@ class Settings(BaseSettings):
     topics_path: Path = DATA_DIR / "topics.json"
     knowledge_path: Path = DATA_DIR / "knowledge_core.md"
     system_prompt_path: Path = DATA_DIR / "system_prompt.txt"
+    local_prompt_path: Path = DATA_DIR / "system_prompt_local.txt"
     vocab_path: Path = DATA_DIR / "vocab.txt"
 
     embed_model: str = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
-    card_threshold: float = Field(0.62, gt=0, le=1)
+    card_threshold: float = Field(0.66, gt=0, le=1)
     port: int = 8790
     on_top: bool = False
 
@@ -90,7 +94,12 @@ class Settings(BaseSettings):
         return value
 
     @field_validator(
-        "cards_path", "topics_path", "knowledge_path", "system_prompt_path", "vocab_path"
+        "cards_path",
+        "topics_path",
+        "knowledge_path",
+        "system_prompt_path",
+        "local_prompt_path",
+        "vocab_path",
     )
     @classmethod
     def _resolve(cls, value: Path) -> Path:
@@ -143,11 +152,20 @@ def seed_base(bundled: Path, target: Path, stamp: Path) -> None:
     stamp.write_text(base_hash(target))
 
 
+def upgrade_env(path: Path) -> None:
+    """Порог из прежнего шаблона .env перебил бы новый, а под новый поиск он слишком низкий."""
+    text = path.read_bytes()
+    fresh = re.sub(rb"(?m)^CARD_THRESHOLD=0\.62(?=\r?$)", b"# CARD_THRESHOLD=0.66", text)
+    if fresh != text:
+        path.write_bytes(fresh)
+
+
 def seed_user_files() -> None:
     """Готовит .env и базу там, где их можно править: при первом запуске и после обновления."""
     ROOT.mkdir(parents=True, exist_ok=True)
     if not (ROOT / ".env").exists():
         shutil.copyfile(BUNDLE / ".env.example", ROOT / ".env")
+    upgrade_env(ROOT / ".env")
     try:
         seed_base(BUNDLE / DATA_DIR, ROOT / DATA_DIR, ROOT / "base.sha256")
     except OSError as error:

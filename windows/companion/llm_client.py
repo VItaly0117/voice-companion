@@ -2,13 +2,13 @@
 
 import re
 from abc import ABC, abstractmethod
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 
 import anthropic
 import openai
 
 from companion.config import Settings
-from companion.retriever import Chunk
+from companion.retriever import Card, Chunk
 
 DEFAULT_MODELS = {
     "anthropic": "claude-haiku-5-5",
@@ -42,6 +42,21 @@ SAY — 2–3 точні, змістовні речення без формул 
 """.strip()
 
 
+# Локальная модель небольшая и небыстрая, поэтому здесь всё коротко
+LOCAL_FORMAT = """
+Формат відповіді, без тексту поза ним:
+
+[[SAY]]
+2–3 речення: означення і фізична суть, без формул.
+[[FORMULAS]]
+$$головна формула$$
+[[SYMBOLS]]
+- $символ$ — величина, одиниця СІ
+[[USE]]
+- коли застосовується, одним реченням
+""".strip()
+
+
 class LlmError(Exception):
     """Ошибка с текстом, который можно показать пользователю."""
 
@@ -60,8 +75,15 @@ def language_order(question: str) -> str:
     return "Відповідай українською мовою."
 
 
-def build_system(role: str, question: str) -> str:
-    return f"{language_order(question)}\n\n{role.strip()}\n\n{OUTPUT_FORMAT}"
+def build_system(role: str, question: str, compact: bool = False) -> str:
+    output = LOCAL_FORMAT if compact else OUTPUT_FORMAT
+    return f"{language_order(question)}\n\n{role.strip()}\n\n{output}"
+
+
+def _card_note(card: Card, limit: int) -> str:
+    text = " ".join([card.say, *card.bullets])[:limit]
+    formula = f" $${card.formulas[0]}$$" if card.formulas else ""
+    return f"- {card.title} {text}{formula}"
 
 
 def _format_history(history: list[tuple[str, str]] | None) -> str:
@@ -78,12 +100,18 @@ def build_prompt(
     question: str,
     chunks: list[Chunk],
     history: list[tuple[str, str]] | None = None,
+    cards: Sequence[Card] = (),
+    compact: bool = False,
 ) -> str:
-    context = "\n\n".join(f"### {c.heading}\n{c.text}" for c in chunks) or "(нічого не знайдено)"
-    prev = _format_history(history)
+    # Готовые ответы из базы на соседние вопросы держат модель ближе к курсу, чем один конспект
+    notes = [_card_note(card, 220 if compact else 500) for card in cards]
+    notes += [f"### {c.heading}\n{c.text[:700] if compact else c.text}" for c in chunks]
+    context = "\n\n".join(notes) or "(нічого не знайдено)"
+    prev = _format_history(history[-1:] if compact and history else history)
+    sections = "[[SAY]], [[FORMULAS]], [[SYMBOLS]], [[USE]]" + ("" if compact else ", [[NEXT]]")
     return (
         f"{prev}<notes>\n{context}\n</notes>\n\n<question>\n{question}\n</question>\n\n"
-        "Формат: [[SAY]], [[FORMULAS]], [[SYMBOLS]], [[USE]], [[NEXT]]. " + language_order(question)
+        f"Формат: {sections}. " + language_order(question)
     )
 
 

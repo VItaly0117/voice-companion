@@ -47,9 +47,29 @@ def _inputs() -> list[tuple[int, str]]:
     ]
 
 
+class AutoGain:
+    """Подтягивает тихий голос (преподаватель в дальнем конце комнаты) до рабочей громкости.
+
+    Только усиливает. Шумоподавления нет намеренно: на проверке оно ухудшало распознавание.
+    """
+
+    TARGET = 0.5  # пик после усиления
+    MAX_GAIN = 12.0  # +21 дБ; дальше растёт уже в основном шум
+    RELEASE = 0.5 ** (FRAME / SAMPLE_RATE / 3.0)  # пик забывается вдвое за 3 с
+
+    def __init__(self):
+        self._peak = self.TARGET
+
+    def __call__(self, frame: np.ndarray) -> np.ndarray:
+        self._peak = max(float(np.abs(frame).max()), self._peak * self.RELEASE)
+        gain = min(self.MAX_GAIN, max(1.0, self.TARGET / max(self._peak, 1e-6)))
+        return np.clip(frame * gain, -1.0, 1.0) if gain > 1.0 else frame
+
+
 class AudioCapture:
     def __init__(self, on_frame: Callable[[np.ndarray], None]):
         """on_frame вызывается из аудиопотока PortAudio, поэтому обязан быть быстрым."""
+        self.boost = True
         self._on_frame = on_frame
         self._stream: sd.InputStream | None = None
         self._lock = threading.Lock()
@@ -72,19 +92,24 @@ class AudioCapture:
     def start(self, device_name: str) -> None:
         self.stop()
         with self._lock:
+            # PortAudio помнит устройства с запуска: без этого новое по умолчанию не найдётся
+            sd._terminate()
+            sd._initialize()
             index = self._find(device_name)
             info = sd.query_devices(index, "input")
             rate = int(info["default_samplerate"])
             channels = min(2, info["max_input_channels"])
             resampler = soxr.ResampleStream(rate, SAMPLE_RATE, 1, dtype="float32", quality="HQ")
             pending = np.empty(0, dtype=np.float32)
+            gain = AutoGain()
 
             def callback(data, _frames, _time, _status):
                 nonlocal pending
                 mono = data.mean(axis=1, dtype=np.float32)
                 pending = np.concatenate([pending, resampler.resample_chunk(mono)])
                 while len(pending) >= FRAME:
-                    self._on_frame(pending[:FRAME].copy())
+                    frame = pending[:FRAME].copy()
+                    self._on_frame(gain(frame) if self.boost else frame)
                     pending = pending[FRAME:]
 
             stream = sd.InputStream(

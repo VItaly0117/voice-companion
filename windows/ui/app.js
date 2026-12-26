@@ -241,7 +241,7 @@ $('ptt').onpointerup = $('ptt').onpointercancel = () => release('pointer');
 function queueRender() {
   if (renderQueued) return;
   renderQueued = true;
-  requestAnimationFrame(() => { renderQueued = false; renderAnswer(); });
+  setTimeout(() => requestAnimationFrame(() => { renderQueued = false; renderAnswer(); }), 80);
 }
 
 // Формула и под ней имя каждой величины: «E — напруженість поля, В/м»
@@ -322,6 +322,11 @@ function renderEmpty() {
   $('latency').textContent = '';
 }
 
+const sameQuestion = (a, b) => {
+  const plain = (text) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+  return plain(a) === plain(b);
+};
+
 function renderAnswer() {
   // Каждый токен модели создаёт карточки заново: с этим классом анимация появления
   // начиналась бы с нуля на каждом токене, и формулы мигали бы до конца ответа
@@ -336,7 +341,13 @@ function renderAnswer() {
   if (entry.notice) {
     nodes.push(el('p', { className: 'alert' }, icon('warning'), el('span', { textContent: entry.notice })));
   }
-  if (entry.card) nodes.push(...explanation(entry.card));
+  if (entry.card) {
+    // Карточка отвечает на свой вопрос, а он может отличаться от заданного: это должно быть видно
+    if (!sameQuestion(entry.card.title, entry.question)) {
+      nodes.push(el('p', { className: 'matched' }, inline(entry.card.title)));
+    }
+    nodes.push(...explanation(entry.card));
+  }
 
   const llm = parseAnswer(entry.text, !entry.pending);
   const body = [
@@ -348,6 +359,9 @@ function renderAnswer() {
   }
   if (!entry.grounded && entry.text) {
     nodes.push(el('p', { className: 'caution' }, 'Точної відповіді в конспекті немає. Модель відповідає з пам\'яті, перевір формули.'));
+  }
+  if (entry.grounded && entry.text && settings.llm_provider === 'ollama') {
+    nodes.push(el('p', { className: 'caution' }, 'Локальна модель може помилятися у формулах, перевір.'));
   }
   if (body.length) nodes.push(...(entry.card ? [section('Доповнення моделі', ...body)] : body));
 
@@ -459,7 +473,7 @@ function applySettings(next) {
     ...settings.stt_languages.map((code) => new Option(LANGUAGES[code] ?? code, code)),
   );
   showBackend(settings.stt_backend, settings.stt_label);
-  for (const name of ['vad_pause', 'stt_backend', 'stt_language', 'answer_on', 'llm_mode', 'llm_provider']) {
+  for (const name of ['mic_boost', 'vad_pause', 'stt_backend', 'stt_language', 'answer_on', 'llm_mode', 'llm_provider']) {
     field(name).value = settings[name];
   }
   field('audio_device').value = settings.audio_device;
@@ -504,7 +518,9 @@ $('reload').onclick = () => {
 };
 field('vad_pause').oninput = ({ target }) => showPause(target.value);
 $('settings').addEventListener('change', ({ target }) => {
-  const value = target.name === 'vad_pause' ? Number(target.value) : target.value;
+  let value = target.value;
+  if (target.name === 'vad_pause') value = Number(value);
+  if (target.name === 'mic_boost') value = value === 'true';
   send({ type: 'settings', changes: { [target.name]: value } });
 });
 
