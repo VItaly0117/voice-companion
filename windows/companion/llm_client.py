@@ -168,7 +168,7 @@ class OpenAiCompatibleClient(LlmClient):
             "ollama": ("ollama", settings.ollama_base_url),
         }[self.provider]
         if not key:
-            raise LlmError(f"Додай {self.provider.upper()}_API_KEY у .env")
+            raise LlmError(f"Додай {self.provider.upper()}_API_KEY у .env і перезапусти програму")
         # Ollama при первом запросе ещё грузит веса в память
         timeout = 120 if self.provider == "ollama" else 30
         self._client = openai.AsyncOpenAI(api_key=key, base_url=url, timeout=timeout, max_retries=1)
@@ -206,10 +206,21 @@ class OpenAiCompatibleClient(LlmClient):
         except openai.RateLimitError as error:
             raise LlmError(f"{self.provider}: перевищено ліміт запитів") from error
         except openai.APIStatusError as error:
-            raise LlmError(f"{self.provider} {error.status_code}: {error.message}") from error
+            detail = _error_text(error)
+            if "API key" in detail:  # Gemini отвечает на неверный ключ кодом 400, а не 401
+                raise LlmError(f"{self.provider}: ключ не прийнято") from error
+            raise LlmError(f"{self.provider} {error.status_code}: {detail}") from error
         except openai.APIConnectionError as error:
             hint = ". Запусти ollama serve" if self.provider == "ollama" else ""
             raise LlmError(f"Немає зв'язку з {self.provider}{hint}") from error
+
+
+def _error_text(error: openai.APIStatusError) -> str:
+    """Gemini присылает ошибку списком, и тогда SDK оставляет в message только код."""
+    body = error.body[0] if isinstance(error.body, list) and error.body else error.body
+    if isinstance(body, dict):
+        body = body.get("error", body)
+    return (isinstance(body, dict) and body.get("message")) or error.message
 
 
 def create_llm(settings: Settings, model: str = "") -> LlmClient | None:

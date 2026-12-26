@@ -26,10 +26,13 @@ DATA_DIR = Path("data")
 UI_DIR = BUNDLE / "ui"
 STATE_FILE = STATE_DIR / "settings.json"
 
-# Отпечатки баз из установщиков 0.1.0 и 0.2.0: те ещё не записывали base.sha256
+# Отпечатки баз из прошлых установщиков. Без base.sha256 только по ним видно, что базу не правили:
+# 0.1.0 и 0.2.0 его не записывали вовсе, 0.3.0 и 0.4.0 — если база уже совпадала с их собственной
 OLD_BASES = {
     "f301d1a4bbaaee055b897d493d02d784950cbc339397e0819f8ca6eb7cb5be59",
     "781ee49a9dbe0cd5db32cb4f4f17e065cd27ca729320f73a40faa1dda6193fc3",
+    "dcbf15ee5c20c63edc7c8648dc892d1a94b4864de71625b5ba49873f00296bf3",
+    "85f66f6cad035f2c4fe763c933f8a37e8e6ac8bff1b4aa8ea461bb6c5573ea56",
 }
 
 # Поля, которые можно менять из интерфейса на лету
@@ -139,8 +142,11 @@ def seed_base(bundled: Path, target: Path, stamp: Path) -> None:
     """Кладёт базу из установщика. Прежнюю заменяет, только если её никто не правил."""
     if target.exists():
         current = base_hash(target)
+        if current == base_hash(bundled):
+            stamp.write_text(current)  # иначе следующее обновление примет эту базу за правленую
+            return
         shipped = {*OLD_BASES, stamp.read_text().strip() if stamp.exists() else ""}
-        if current not in shipped or current == base_hash(bundled):
+        if current not in shipped:
             return
     # Сначала копия рядом: если программу прервут, половина базы не останется
     fresh = target.with_name(target.name + ".new")
