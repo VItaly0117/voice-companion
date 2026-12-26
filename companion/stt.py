@@ -37,11 +37,16 @@ def load_vocab(path: Path) -> list[str]:
     return [line for line in lines if line and not line.startswith("#")]
 
 
+# Whisper продолжает подсказку в её же духе. С вопросами в конце короткие фразы распознаются
+# заметно лучше, а на одном шуме он перестаёт выдавать слова из словаря
+ASK = "Що таке це поле? Яка величина? Чому так відбувається? Як це визначається?"
+
+
 def vocab_prompt(terms: list[str]) -> str:
     kept, length = [], 0
     for term in terms:
         length += len(term) + 2
-        if length > PROMPT_CHARS:
+        if length > PROMPT_CHARS - len(ASK):
             log.warning(
                 "В подсказку STT вошло %d терминов из %d: лимит Whisper — 224 токена",
                 len(kept),
@@ -49,7 +54,7 @@ def vocab_prompt(terms: list[str]) -> str:
             )
             break
         kept.append(term)
-    return ", ".join(kept)
+    return f"{', '.join(kept)}. {ASK}" if kept else ASK
 
 
 class SpeechToText(ABC):
