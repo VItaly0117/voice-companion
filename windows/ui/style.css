@@ -13,10 +13,11 @@
   --glass-rim: light-dark(rgb(0 0 0 / .09), rgb(0 0 0 / .5));
   --recording: light-dark(#ff3b30, #ff453a);
   --warning: light-dark(#b25000, #ffb340);
+  --good: light-dark(#1f7a35, #32d74b);
   --toolbar: 52px;
   --dock: 88px;
   --spring: cubic-bezier(.3, 1.25, .5, 1);
-  font: 15px/1.45 -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  font: 15px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
 }
 
@@ -56,6 +57,8 @@ h2 { font-size: 13px; font-weight: 600; color: var(--secondary); }
 .webbar button:not(:disabled):active { transform: scale(1.08); }
 .webbar svg { width: 19px; height: 19px; }
 .webbar button[aria-pressed="true"] { background: var(--accent); color: #fff; }
+#web-settings { position: relative; }
+#web-settings.attention::after { content: ""; position: absolute; top: 3px; right: 3px; width: 9px; height: 9px; border-radius: 50%; background: var(--warning); }
 #web-forward { margin-right: auto; }
 .native .webbar { display: none; }
 
@@ -84,6 +87,8 @@ main > * { max-width: 680px; margin-inline: auto; }
   font-size: 23px; line-height: 1.22; font-weight: 700; letter-spacing: -.018em;
 }
 #question:hover { background: var(--fill-hover); }
+/* Пустое поле должно выглядеть полем, а не подписью */
+#question:placeholder-shown { margin: 0; padding: 11px 15px; border-radius: 14px; background: var(--fill); box-shadow: inset 0 0 0 1px var(--separator); }
 #question:focus { background: var(--fill); outline: 3px solid color-mix(in srgb, var(--accent) 45%, transparent); }
 #question::placeholder { color: var(--secondary); font-size: 16px; font-weight: 500; letter-spacing: 0; }
 #ask { margin-bottom: 5px; }
@@ -102,8 +107,13 @@ main > * { max-width: 680px; margin-inline: auto; }
 .alert .plain { flex: none; align-self: flex-start; color: var(--label); }
 .alert svg { flex: none; width: 19px; height: 19px; }
 
-.caution { margin-top: 10px; font-size: 14px; color: var(--warning); }
-.matched { margin-top: 8px; font-size: 13px; font-weight: 600; color: var(--secondary); text-wrap: pretty; }
+.caution { margin-top: 12px; padding: 8px 12px; border-radius: 10px; font-size: 13.5px; color: var(--warning); background: color-mix(in srgb, var(--warning) 12%, transparent); }
+/* Откуда ответ: из проверенной базы или от модели, которая может ошибаться */
+.source { display: flex; align-items: baseline; gap: 9px; margin-top: 10px; font-size: 13px; color: var(--secondary); text-wrap: pretty; }
+.source b { flex: none; padding: 1px 9px; border-radius: 9px; font-size: 12px; font-weight: 600; color: var(--tone); background: color-mix(in srgb, var(--tone) 15%, transparent); }
+.source.base { --tone: var(--good); }
+.source.model { --tone: var(--warning); }
+.source + .say { margin-top: 8px; }
 
 .formulas {
   margin-top: 14px; border-radius: 22px; background: var(--fill);
@@ -157,6 +167,8 @@ main > * { max-width: 680px; margin-inline: auto; }
 .empty { padding-top: 13dvh; }
 .empty h1 { font-size: 28px; line-height: 1.15; letter-spacing: -.022em; }
 .empty > p { margin-top: 6px; color: var(--secondary); }
+kbd { display: inline-block; min-width: 22px; padding: 0 6px; border-radius: 6px; font-size: 12px; font-weight: 600; line-height: 20px; font-family: inherit; text-align: center; background: var(--fill); box-shadow: inset 0 0 0 1px var(--separator), 0 1px 0 var(--separator); }
+.keys { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 14px; font-size: 13px; color: var(--secondary); }
 
 /* --- нижняя панель --- */
 .dock {
@@ -173,6 +185,11 @@ main > * { max-width: 680px; margin-inline: auto; }
 #wave { display: block; width: 100%; height: 26px; color: var(--accent); }
 .readout p { display: flex; justify-content: space-between; gap: 10px; font-size: 12px; line-height: 16px; white-space: nowrap; }
 #status-text { font-weight: 600; }
+/* Состояние видно боковым зрением: зелёный — слушает, оранжевый — занята, серый — пауза */
+#status-text::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; vertical-align: 1px; background: var(--secondary); }
+#status-text[data-status="listening"]::before { background: var(--good); }
+#status-text[data-status="hearing"]::before { background: var(--recording); }
+#status-text:is([data-status="loading"], [data-status="transcribing"], [data-status="generating"])::before { background: var(--warning); }
 #latency { color: var(--secondary); font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; }
 
 /* --- история --- */
@@ -218,7 +235,9 @@ dialog h3 { margin: 16px 0 6px 12px; font-size: 13px; font-weight: 600; color: v
 .group input[type="range"] { flex: 1; min-width: 60px; max-width: 130px; accent-color: var(--accent); }
 .group output { min-width: 38px; text-align: right; color: var(--secondary); font-variant-numeric: tabular-nums; }
 .hint { margin: 7px 12px 0; font-size: 12px; line-height: 1.35; color: var(--secondary); }
-dialog footer { display: flex; align-items: center; gap: 10px; margin-top: 20px; }
+/* Кнопки видны и в низком окне, где список настроек прокручивается */
+dialog footer { position: sticky; bottom: -20px; display: flex; align-items: center; gap: 10px; margin: 12px -20px -20px; padding: 12px 20px 20px; background: light-dark(#f6f6f8, #2c2c30); }
+.summary { margin-top: 4px; font-size: 13px; color: var(--secondary); }
 dialog footer button { min-height: 32px; padding: 0 16px; border-radius: 16px; font-size: 14px; }
 #reload { background: var(--fill-hover); flex: none; }
 #reload-result { flex: 1; font-size: 12px; line-height: 1.25; color: var(--secondary); }

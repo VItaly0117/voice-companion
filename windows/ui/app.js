@@ -109,6 +109,7 @@ function setState(next) {
   $('listen').setAttribute('aria-label', label);
   $('listen').disabled = state.status === 'loading' || state.status === 'offline';
   $('listen').querySelector('use').setAttribute('href', state.listening ? '#i-pause' : '#i-play');
+  $('status-text').dataset.status = state.status;
   $('status-text').textContent = state.status === 'loading' && state.progress ? download(state.progress) : STATUS[state.status];
   $('error').hidden = !state.error && !state.retry;
   $('error').replaceChildren(icon('warning'), el('span', { textContent: state.error || 'Моделі не завантажено' }));
@@ -312,9 +313,14 @@ function showCurrent(fresh = false) {
 function renderEmpty() {
   const write = el('button', { type: 'button', className: 'plain', textContent: 'Написати питання' });
   write.onclick = () => writeQuestion(true);
+  const key = (keys, text) => el('span', {}, ...keys.map((name) => el('kbd', { textContent: name })), ` ${text}`);
   const nodes = [
     el('h1', { textContent: 'Запитай уголос' }),
     el('p', { textContent: 'Тут з\'явиться відповідь. Або введи 1–2 ключові слова вище й натисни Enter.' }),
+    el('div', { className: 'keys' },
+      key([MAC ? 'Space' : 'Пробіл'], 'утримуй і говори'),
+      key([MAC ? '⌘L' : 'Ctrl+L'], 'написати'),
+      key([MAC ? '⌘[' : 'Ctrl+['], 'попередня відповідь')),
     el('div', { className: 'more' }, write),
   ];
   if (examples.length) nodes.push(section('Є у твоїй базі', questionRows(examples)));
@@ -341,12 +347,11 @@ function renderAnswer() {
   if (entry.notice) {
     nodes.push(el('p', { className: 'alert' }, icon('warning'), el('span', { textContent: entry.notice })));
   }
+  const source = (kind, label, ...rest) => el('p', { className: `source ${kind}` }, el('b', { textContent: label }), ...rest);
   if (entry.card) {
     // Карточка отвечает на свой вопрос, а он может отличаться от заданного: это должно быть видно
-    if (!sameQuestion(entry.card.title, entry.question)) {
-      nodes.push(el('p', { className: 'matched' }, inline(entry.card.title)));
-    }
-    nodes.push(...explanation(entry.card));
+    const other = sameQuestion(entry.card.title, entry.question) ? [] : [el('span', {}, inline(entry.card.title))];
+    nodes.push(source('base', 'З бази', ...other), ...explanation(entry.card));
   }
 
   const llm = parseAnswer(entry.text, !entry.pending);
@@ -357,6 +362,7 @@ function renderAnswer() {
   if (entry.pending && !body.length) {
     body.push(el('p', { className: 'waiting' }, el('span', { className: 'spinner' }), 'Чекаю на відповідь моделі'));
   }
+  if (entry.text && !entry.card) nodes.push(source('model', 'Відповідь моделі'));
   if (!entry.grounded && entry.text) {
     nodes.push(el('p', { className: 'caution' }, 'Точної відповіді в конспекті немає. Модель відповідає з пам\'яті, перевір формули.'));
   }
@@ -545,6 +551,11 @@ function showSetup(items, snapshot = false) {
     return row;
   }));
   const fine = items.every(({ status }) => status === 'ok');
+  const problems = items.filter(({ status }) => status === 'warn' || status === 'error').length;
+  const busy = items.some(({ status }) => status === 'busy');
+  $('setup-summary').textContent = problems ? `Потребує уваги: ${problems}` : busy ? 'Перевіряю…' : 'Усе готово';
+  // Окно проверки закрыли, а проблема осталась: о ней напоминает точка на настройках
+  $('web-settings').classList.toggle('attention', problems > 0);
   if (snapshot && !setupSeen) {
     setupSeen = true;
     if (!fine) {
