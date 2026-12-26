@@ -92,6 +92,7 @@ def fix_names(text: str, vocab: list[str]) -> str:
 
 class SpeechToText(ABC):
     label = ""  # как назвать модель в настройках
+    note = ""  # почему выбрана не лучшая модель: это показывает проверка перед работой
     uses_language = True  # можно ли указать модели язык речи
 
     def __init__(self, model: str, languages: list[str], vocab: list[str]):
@@ -441,6 +442,7 @@ def load_stt(settings: Settings, on_progress: Callable[[int, int], None]) -> Spe
         stt = create_stt(settings, settings.stt_backend)
         stt.warmup(on_progress)
         return stt
+    slow = 0.0
     # STT_MODEL задаёт модель Whisper: кто её вписал, хочет именно Whisper
     if settings.stt_model or DirectMLEncoder.available() or _cuda_ready():
         stt = create_stt(settings, "faster_whisper")
@@ -451,8 +453,11 @@ def load_stt(settings: Settings, on_progress: Callable[[int, int], None]) -> Spe
         if seconds < SLOW_ENCODER:
             return stt
         log.info("Видеокарта не подходит для Whisper: %.1f с на фразу", seconds)
+        slow = seconds
     stt = create_stt(settings, "parakeet")
     stt.warmup(on_progress)
+    if slow:
+        stt.note = f"відеокарта зараз рахує фразу {slow:.0f} с: слабка або зайнята"
     return stt
 
 

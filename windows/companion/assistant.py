@@ -127,8 +127,12 @@ class Assistant:
             self._setup.set("base", "ok", f"Карток: {cards}, фрагментів конспекту: {chunks}")
         if self._stt is None:
             self._setup.set("stt", "error", str(results.get("Розпізнавання", "")), *retry)
+        elif self._stt.note:
+            detail = f"{self._stt.label}: {self._stt.note}"
+            self._setup.set("stt", "warn", detail, "reload_stt", "Спробувати ще раз")
         else:
             self._setup.set("stt", "ok", self._stt.label)
+        self._setup.speech_loaded.set()
 
     async def _check_mic(self) -> None:
         try:
@@ -159,6 +163,9 @@ class Assistant:
         match action:
             case "load":
                 self.retry_load()
+            case "reload_stt" if self._ready:
+                self._ready = False
+                self._spawn(self._switch_stt())
             case "pull":
                 self._setup.pull_model()
             case "install":

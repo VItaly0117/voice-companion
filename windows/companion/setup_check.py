@@ -39,6 +39,8 @@ class SetupCheck:
         self._items = {key: self._item(key, "busy", "Чекає") for key in TITLES}
         self._llm_task: asyncio.Task | None = None
         self.fallback_model = ""  # чем отвечает Ollama, пока основная не скачана
+        # Две модели, грузящиеся разом, мешают друг другу занять видеопамять
+        self.speech_loaded = asyncio.Event()
         self._pulling = False
 
     @staticmethod
@@ -144,6 +146,8 @@ class SetupCheck:
                 )
                 return
             model = self.fallback_model = previous
+        self.set("llm", "busy", "Чекаю, поки завантажиться розпізнавання")
+        await self.speech_loaded.wait()
         self.set("llm", "busy", f"Завантажую {model} у пам'ять")
         await asyncio.to_thread(ollama.load_model, url, model)
         if self.fallback_model:
