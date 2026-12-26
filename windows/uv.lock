@@ -1252,13 +1252,14 @@ wheels = [
 
 [[package]]
 name = "voice-knowledge-companion"
-version = "0.2.1"
+version = "0.3.0"
 source = { editable = "." }
 dependencies = [
     { name = "anthropic" },
     { name = "fastapi" },
     { name = "fastembed" },
     { name = "faster-whisper" },
+    { name = "httpx2" },
     { name = "huggingface-hub" },
     { name = "numpy" },
     { name = "onnx-asr" },
@@ -1290,6 +1291,7 @@ requires-dist = [
     { name = "fastapi", specifier = ">=0.115" },
     { name = "fastembed", specifier = ">=0.10" },
     { name = "faster-whisper", specifier = ">=1.2.1" },
+    { name = "httpx2", specifier = ">=2.0" },
     { name = "huggingface-hub", specifier = ">=1.0" },
     { name = "numpy", specifier = ">=2.0" },
     { name = "nvidia-cublas-cu12", marker = "sys_platform == 'win32' and extra == 'cuda'", specifier = "==12.9.2.10" },

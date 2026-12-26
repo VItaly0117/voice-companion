@@ -101,8 +101,20 @@
       </div>
       <footer>
         <button id="reload" type="button">Перечитати базу</button>
+        <button id="open-setup" type="button">Перевірити все</button>
         <span id="reload-result" role="status"></span>
         <button class="primary" type="submit">Готово</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <dialog id="setup" aria-labelledby="setup-title">
+    <form method="dialog">
+      <h2 id="setup-title">Перевірка перед роботою</h2>
+      <ul id="setup-list" class="group" aria-live="polite"></ul>
+      <footer>
+        <button id="recheck" type="button">Перевірити ще раз</button>
+        <button id="setup-close" class="primary" type="submit">Продовжити</button>
       </footer>
     </form>
   </dialog>

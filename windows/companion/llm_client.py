@@ -14,8 +14,10 @@ DEFAULT_MODELS = {
     "anthropic": "claude-haiku-5-5",
     "openai": "gpt-6-luna",
     "gemini": "gemini-3.5-flash-lite",
-    "ollama": "gemma3:4b",
+    "ollama": "qwen3:1.7b",
 }
+# Прежняя модель по умолчанию: если скачана только она, отвечает она, но медленно
+OLLAMA_PREVIOUS_MODEL = "gemma3:4b"
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
 
 # Контракт с ui/render.js. Живёт в коде, чтобы замена system_prompt.txt не ломала интерфейс
@@ -145,7 +147,9 @@ class OpenAiCompatibleClient(LlmClient):
 
     async def stream(self, system, prompt):
         options = {}
-        effort = self._effort or ("none" if self.provider == "openai" else "")
+        # qwen3 без этого сначала долго рассуждает, а на экране ничего нет
+        silent = self.provider == "openai" or self.model.startswith("qwen3")
+        effort = self._effort or ("none" if silent else "")
         if effort:
             options["reasoning_effort"] = effort
         limit = "max_completion_tokens" if self.provider == "openai" else "max_tokens"
@@ -180,9 +184,13 @@ class OpenAiCompatibleClient(LlmClient):
             raise LlmError(f"Немає зв'язку з {self.provider}{hint}") from error
 
 
-def create_llm(settings: Settings) -> LlmClient | None:
+def create_llm(settings: Settings, model: str = "") -> LlmClient | None:
+    """model — чем заменить модель Ollama по умолчанию, если та не скачана."""
     if settings.llm_provider == "none":
         return None
     if settings.llm_provider == "anthropic":
         return AnthropicClient(settings)
-    return OpenAiCompatibleClient(settings)
+    client = OpenAiCompatibleClient(settings)
+    if model and settings.llm_provider == "ollama":
+        client.model = model
+    return client

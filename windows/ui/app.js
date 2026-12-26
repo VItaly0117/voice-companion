@@ -56,10 +56,12 @@ function handle(message) {
       examples = message.examples;
       applySettings(message.settings);
       setState(message.state);
+      showSetup(message.setup, true);
       if (!current()) currentId = history[0]?.id ?? null;
       showCurrent();
       break;
     case 'state': setState(message.state); break;
+    case 'setup': showSetup(message.items); break;
     case 'settings': applySettings(message.settings); break;
     case 'examples':
       examples = message.examples;
@@ -505,6 +507,47 @@ $('settings').addEventListener('change', ({ target }) => {
   const value = target.name === 'vad_pause' ? Number(target.value) : target.value;
   send({ type: 'settings', changes: { [target.name]: value } });
 });
+
+// --- проверка перед работой ---
+
+const MARKS = { ok: '✓', busy: '', warn: '!', error: '✕' };
+let setupSeen = false; // список уже показывали при запуске
+let setupAuto = false; // открыт сам и сам закроется, когда всё в порядке
+let setupTimer;
+
+function showSetup(items, snapshot = false) {
+  if (!items) return;
+  $('setup-list').replaceChildren(...items.map(({ title, status, detail, action, button }) => {
+    const row = el('li', { className: status },
+      el('span', { className: status === 'busy' ? 'mark spinner' : 'mark', textContent: MARKS[status] }),
+      el('div', {}, el('strong', { textContent: title }), el('p', { textContent: detail })));
+    if (action) {
+      const fix = el('button', { type: 'button', textContent: button });
+      fix.onclick = () => send({ type: 'fix', action });
+      row.append(fix);
+    }
+    return row;
+  }));
+  const fine = items.every(({ status }) => status === 'ok');
+  if (snapshot && !setupSeen) {
+    setupSeen = true;
+    if (!fine) {
+      setupAuto = true;
+      $('setup').showModal();
+    }
+  }
+  clearTimeout(setupTimer);
+  // Пауза, чтобы успеть прочитать, что именно проверено
+  if (fine && setupAuto) setupTimer = setTimeout(() => $('setup').close(), 1500);
+}
+
+$('setup').onclose = () => { setupAuto = false; };
+$('recheck').onclick = () => send({ type: 'fix', action: 'recheck' });
+$('open-setup').onclick = () => {
+  $('settings').close();
+  $('setup').showModal();
+  send({ type: 'fix', action: 'recheck' });
+};
 
 // --- окно приложения ---
 

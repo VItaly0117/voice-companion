@@ -364,11 +364,18 @@ class FasterWhisper(SpeechToText):
             "max_new_tokens": min(MAX_TOKENS, 20 + int(len(audio) / SAMPLE_RATE * 12)),
         }
         language = language or self._detect_language(audio)
+        text = self._decode(audio, language, options)
+        if _LOOP.search(text) and options["initial_prompt"]:
+            # На тихой речи модель зацикливается из-за самой подсказки, и от фразы остаётся
+            # начало. Без подсказки она чаще дописывает до конца. Энкодер заново не считается
+            text = self._decode(audio, language, {**options, "initial_prompt": None})
+        return clean_noise(text)
+
+    def _decode(self, audio, language, options) -> str:
         segments, _ = self._net.transcribe(audio, language=language, **options)
-        kept = (
+        return "".join(
             s.text for s in segments if not _is_hallucination(s.text, s.avg_logprob, self.prompt)
         )
-        return clean_noise("".join(kept))
 
 
 class ApiWhisper(SpeechToText):

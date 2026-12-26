@@ -15,6 +15,7 @@ from companion.intent import is_followup, is_question
 from companion.llm_client import LlmError, build_prompt, build_system, create_llm
 from companion.models import replace_links
 from companion.retriever import Chunk, Retriever, SearchResult
+from companion.setup_check import SetupCheck, gigabytes
 from companion.stt import load_stt, load_vocab
 from companion.vad import PhraseEvent, Segmenter
 
@@ -23,6 +24,7 @@ log = logging.getLogger(__name__)
 HISTORY_SIZE = 10
 TOPIC_WORDS = 12  # до 12 слов проверяем совпадение с базой, даже если нет вопросительного слова
 LEVEL_EVERY = 2  # кадров; ~16 столбиков волны в секунду
+MIC_CHECK_SEC = 3
 
 
 class Assistant:
@@ -55,6 +57,8 @@ class Assistant:
         self._generating = False
         self._error = ""
         self._progress: tuple[int, int] | None = None
+        self._setup = SetupCheck(settings, emit)
+        self._frame_count = 0
 
     # --- жизненный цикл ---
 
@@ -64,6 +68,9 @@ class Assistant:
             lambda frame: self._loop.call_soon_threadsafe(self._frames.put_nowait, frame)
         )
         self._spawn(self._consume_audio())
+        self._setup.check_llm()
+        self._spawn(self._check_mic())
+        self._spawn(self._watch_microphone())
         await self._loop.run_in_executor(self._stt_pool, self._repair_cache)
         await self.load_models()
 
@@ -76,8 +83,10 @@ class Assistant:
         jobs = {}
         if self._retriever is None:
             jobs["База знань"] = (self._search_pool, self._load_retriever)
+            self._setup.set("base", "busy", "Завантажую (перший запуск качає 0,2 ГБ)")
         if self._stt is None:
             jobs["Розпізнавання"] = (self._stt_pool, self._load_stt)
+            self._setup.set("stt", "busy", "Завантажую модель")
         results = await asyncio.gather(
             *(self._loop.run_in_executor(pool, load) for pool, load in jobs.values()),
             return_exceptions=True,
@@ -89,6 +98,7 @@ class Assistant:
                 errors.append(f"{name}: {result}")
         self._error = "\n".join(errors)
         self._ready = True
+        self._report_models(dict(zip(jobs, results, strict=True)))
         self._emit({"type": "examples", "examples": self._examples()})
         self._emit({"type": "settings", "settings": self._settings_view()})
         if self._stt_backend != self.settings.stt_backend:
@@ -107,6 +117,57 @@ class Assistant:
             await self.listen(False)
             self._stt = None
         await self.load_models()
+
+    def _report_models(self, results: dict) -> None:
+        retry = ("load", "Завантажити ще раз")
+        if self._retriever is None:
+            self._setup.set("base", "error", str(results.get("База знань", "")), *retry)
+        else:
+            cards, chunks = len(self._retriever.cards), len(self._retriever.chunks)
+            self._setup.set("base", "ok", f"Карток: {cards}, фрагментів конспекту: {chunks}")
+        if self._stt is None:
+            self._setup.set("stt", "error", str(results.get("Розпізнавання", "")), *retry)
+        else:
+            self._setup.set("stt", "ok", self._stt.label)
+
+    async def _check_mic(self) -> None:
+        try:
+            devices = await self._audio(self._capture.devices)
+        except Exception as error:
+            log.exception("Не удалось получить список устройств")
+            self._setup.set("mic", "error", str(error), "recheck", "Перевірити ще раз")
+            return
+        names = [device["name"] for device in devices]
+        chosen = self.settings.audio_device
+        if not names:
+            self._setup.set(
+                "mic",
+                "error",
+                "Не знайдено. Підключи мікрофон і дозволь доступ у параметрах Windows",
+                "recheck",
+                "Перевірити ще раз",
+            )
+        elif chosen and chosen not in names:
+            self._setup.set(
+                "mic", "warn", f"«{chosen}» не підключений", "recheck", "Перевірити ще раз"
+            )
+        else:
+            self._setup.set("mic", "ok", chosen or "Стандартний мікрофон")
+
+    def fix(self, action: str) -> None:
+        """Кнопка в списке проверки."""
+        match action:
+            case "load":
+                self.retry_load()
+            case "pull":
+                self._setup.pull_model()
+            case "install":
+                self._setup.install_ollama()
+            case "recheck":
+                self._setup.check_llm()
+                self._spawn(self._check_mic())
+                if self._stt is None or self._retriever is None:
+                    self.retry_load()
 
     def retry_load(self) -> None:
         # В фоне: иначе окно не могло бы ничего прислать, пока модель качается
@@ -135,8 +196,11 @@ class Assistant:
         before, self._progress = self._progress, (done, total)
         if total and (not before or before[0] * 100 // total != done * 100 // total):
             self._loop.call_soon_threadsafe(self._emit_state)
+            detail = f"Завантажую модель: {gigabytes(done, total)}"
+            self._loop.call_soon_threadsafe(self._setup.set, "stt", "busy", detail)
 
     async def close(self) -> None:
+        self._setup.close()
         for task in list(self._tasks):
             task.cancel()
         await asyncio.gather(*self._tasks, return_exceptions=True)
@@ -165,6 +229,7 @@ class Assistant:
             "settings": self._settings_view(),
             "history": list(self._history),
             "examples": self._examples(),
+            "setup": self._setup.items(),
         }
 
     def _examples(self) -> list[str]:
@@ -222,9 +287,32 @@ class Assistant:
                     log.exception("Не удалось открыть устройство ввода")
                     self._listening = False
                     self._error = f"Звук: {error}"
+                    self._setup.set("mic", "error", str(error), "recheck", "Перевірити ще раз")
             elif not needed and self._capture.active:
                 await self._audio(self._capture.stop)
                 self._emit({"type": "level", "value": 0})
+
+    async def _watch_microphone(self) -> None:
+        """Выдернутый микрофон не даёт ошибки, кадры просто перестают приходить."""
+        seen, stalled = -1, 0
+        while True:
+            await asyncio.sleep(MIC_CHECK_SEC)
+            if not (self._listening or self._ptt):
+                stalled = 0
+                continue
+            stalled = stalled + 1 if self._frame_count == seen else 0
+            seen = self._frame_count
+            if stalled < 2:
+                continue
+            stalled = 0
+            log.warning("Микрофон перестал присылать звук, открываю заново")
+            async with self._audio_lock:
+                await self._audio(self._capture.stop)
+            # Пока поток закрыт, список устройств перечитывается с учётом отключённых
+            await self._audio(self._capture.devices)
+            await self._sync_capture()
+            await self._check_mic()
+            self._emit_state()
 
     async def devices(self) -> None:
         self._emit({"type": "devices", "devices": await self._audio(self._capture.devices)})
@@ -258,6 +346,7 @@ class Assistant:
         count, peak = 0, 0.0
         while True:
             frame = await self._frames.get()
+            self._frame_count += 1
             if not (self._listening or self._ptt):
                 continue
             peak = max(peak, float(np.sqrt(np.mean(frame**2))))
@@ -470,7 +559,7 @@ class Assistant:
         prompt_chunks = chunks[:1] if self.settings.llm_provider == "ollama" else chunks[:2]
         history = self._prev_context.get(entry["id"])
         try:
-            client = create_llm(self.settings)
+            client = create_llm(self.settings, self._setup.fallback_model)
             if client is None:
                 raise LlmError("Модель вимкнено")
             role = self.settings.system_prompt_path.read_text(encoding="utf-8")
@@ -487,6 +576,8 @@ class Assistant:
                 raise LlmError("Модель повернула порожню відповідь")
         except (LlmError, OSError) as error:
             entry["notice"] = str(error)
+            if self.settings.llm_provider == "ollama":
+                self._setup.check_llm()  # запустит Ollama, если её закрыли
             if not entry["text"] and not entry["card"]:
                 # Без LLM полезнее показать найденное в конспекте, чем пустой экран
                 entry["notes"] = [{"heading": c.heading, "text": c.text} for c in chunks[:2]]
@@ -512,6 +603,10 @@ class Assistant:
             self._segmenter.reset()
             self._speaking = False
             await self._sync_capture(restart=True)
+        if "llm_provider" in changed:
+            self._setup.check_llm()
+        if "audio_device" in changed:
+            self._spawn(self._check_mic())
         if "stt_backend" in changed and self._ready:
             self._ready = False
             self._listen_after_load = self._listening or self._stt is None

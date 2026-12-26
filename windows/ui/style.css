@@ -229,3 +229,17 @@ dialog footer button { min-height: 32px; padding: 0 16px; border-radius: 16px; f
 @media (prefers-reduced-transparency: reduce) {
   :root, .native { --window: light-dark(#f4f4f6, #1e1e20); --glass: var(--window); }
 }
+
+/* проверка */
+#setup-list { list-style: none; margin: 14px 0 0; padding: 0; }
+#setup-list li { display: flex; align-items: center; gap: 12px; padding: 10px 12px; }
+#setup-list li + li { box-shadow: inset 0 1px 0 var(--separator); }
+#setup-list div { flex: 1; min-width: 0; }
+#setup-list strong { font-size: 14px; }
+#setup-list p { margin: 2px 0 0; font-size: 13px; color: var(--secondary); overflow-wrap: anywhere; }
+#setup-list .mark { flex: none; width: 18px; text-align: center; font-weight: 700; }
+#setup-list .ok .mark { color: light-dark(#248a3d, #32d74b); }
+#setup-list .warn .mark { color: var(--warning); }
+#setup-list .error .mark { color: var(--recording); }
+#setup-list button { flex: none; min-height: 30px; padding: 0 12px; border-radius: 15px; font-size: 13px;
+  background: var(--fill-hover); box-shadow: inset 0 0 0 .5px var(--separator); }

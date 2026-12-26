@@ -1,6 +1,6 @@
 [project]
 name = "voice-knowledge-companion"
-version = "0.2.1"
+version = "0.3.0"
 description = "Локальный голосовой RAG-ассистент: речь → вопрос → справка с формулами"
 requires-python = ">=3.12,<3.14"
 dependencies = [
@@ -8,6 +8,7 @@ dependencies = [
     "fastapi>=0.115",
     "fastembed>=0.10",
     "faster-whisper>=1.2.1",
+    "httpx2>=2.0",
     "huggingface-hub>=1.0",
     "numpy>=2.0",
     "onnx-asr>=0.13",

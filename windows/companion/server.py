@@ -58,6 +58,11 @@ def create_app(settings: Settings) -> FastAPI:
                 await assistant.update_settings(changes)
             case {"type": "devices"}:
                 await assistant.devices()
+            case {"type": "fix", "action": str(action)}:
+                if action == "use_ollama":
+                    await assistant.update_settings({"llm_provider": "ollama"})
+                else:
+                    assistant.fix(action)
             case {"type": "load_models"}:
                 assistant.retry_load()
             case {"type": "reload"}:

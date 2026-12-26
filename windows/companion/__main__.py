@@ -12,7 +12,7 @@ import webbrowser
 
 import uvicorn
 
-from companion.config import FROZEN, STATE_DIR, Settings, load_settings
+from companion.config import FROZEN, ROOT, STATE_DIR, Settings, load_settings
 from companion.server import create_app
 
 WINDOWS = sys.platform == "win32"
@@ -81,7 +81,11 @@ def main() -> None:
     for noisy in ("httpx", "httpx2", "huggingface_hub"):
         logging.getLogger(noisy).setLevel(logging.WARNING)
 
-    settings = load_settings()
+    try:
+        settings = load_settings()
+    except Exception as error:  # без этого программа без консоли закрылась бы молча
+        logging.exception("Не удалось прочитать настройки")
+        _fail(f"Помилка в налаштуваннях, перевір {ROOT / '.env'}\n\n{error}")
     url = f"http://127.0.0.1:{settings.port}"
     if _port_busy(settings.port):
         _fail(f"Порт {settings.port} занят: приложение уже запущено? Другой порт — PORT в .env")
