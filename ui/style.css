@@ -100,6 +100,7 @@ main > * { max-width: 680px; margin-inline: auto; }
 .alert svg { flex: none; width: 19px; height: 19px; }
 
 .caution { margin-top: 10px; font-size: 14px; color: var(--warning); }
+.matched { margin-top: 8px; font-size: 13px; font-weight: 600; color: var(--secondary); text-wrap: pretty; }
 
 .formulas {
   margin-top: 14px; border-radius: 22px; background: var(--fill);

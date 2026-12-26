@@ -2,10 +2,10 @@
 
 from collections import deque
 from dataclasses import dataclass
+from importlib.util import find_spec
 from pathlib import Path
 from typing import Literal
 
-import faster_whisper
 import numpy as np
 import onnxruntime as ort
 
@@ -25,7 +25,9 @@ class SileroVad:
     """Потоковая обёртка: официальный пакет тянет torch, а веса ONNX уже есть в faster-whisper."""
 
     def __init__(self):
-        path = Path(faster_whisper.__file__).parent / "assets" / "silero_vad_v6.onnx"
+        # Пакет целиком не импортируем: ради одного файла он тянет ctranslate2 и PyAV
+        package = Path(find_spec("faster_whisper").origin).parent
+        path = package / "assets" / "silero_vad_v6.onnx"
         options = ort.SessionOptions()
         options.inter_op_num_threads = options.intra_op_num_threads = 1
         self._session = ort.InferenceSession(str(path), options, providers=["CPUExecutionProvider"])
